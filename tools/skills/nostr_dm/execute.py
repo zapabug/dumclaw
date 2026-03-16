@@ -14,7 +14,7 @@ def execute(contact, message_hint):
     Returns a string response.
     """
     # Load contacts from the standard location
-    contacts_file = "nostr/tools/contacts.json"
+    contacts_file = "./contacts.json"
     
     if not os.path.exists(contacts_file):
         return f"Contacts file not found at {contacts_file}"

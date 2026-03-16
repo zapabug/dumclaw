@@ -4,7 +4,7 @@ from flask import Flask, request, jsonify, render_template
 from flask_socketio import SocketIO, emit
 
 from llm import decide_tool, gerald_reply
-from tools import get_weather
+from tools.skills.weather import execute
 from events import (
     log_event,
     get_events,

@@ -1,7 +1,7 @@
 import json
 import requests
 import time
-from nostr.tools.skills.registry import discover_skills, load_skill_entrypoint
+from tools.skills.runtime.registry import discover_skills, load_skill_entrypoint
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
 
