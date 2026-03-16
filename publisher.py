@@ -9,7 +9,7 @@ from config import PRIVATE_KEY, PUBLIC_KEY
 from pynostr.event import Event
 from pynostr.key import PrivateKey
 
-from nostr.nip44 import get_conversation_key, encrypt as nip44_encrypt
+from nip44 import get_conversation_key, encrypt as nip44_encrypt
 
 RELAY_PUBLIC = "wss://relay.snort.social"
 
