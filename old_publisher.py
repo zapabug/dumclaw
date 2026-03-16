@@ -232,3 +232,12 @@ def send_dm(recipient_pubkey, text, reply_to=None):
     publish_event(gift.to_dict())
     
     print("NIP17 DM SENT →", recipient_pubkey)
+
+
+def get_publisher_skill():
+    """Get access to the new publisher skill for enhanced functionality."""
+    try:
+        from tools.skills.publisher.execute import execute
+        return execute
+    except ImportError:
+        return None

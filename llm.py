@@ -206,3 +206,12 @@ def ask_llm(user_prompt):
     # Default: just reply via DM
     reply_text = gerald_reply(f"User: {user_prompt}")
     return ("reply", reply_text, {})
+
+
+def get_llm_skill():
+    """Get access to the new LLM skill for enhanced functionality."""
+    try:
+        from tools.skills.llm.execute import execute
+        return execute
+    except ImportError:
+        return None
