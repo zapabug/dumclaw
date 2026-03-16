@@ -8,7 +8,7 @@ import threading
 import queue
 from config import PRIVATE_KEY, PUBLIC_KEY
 from llm import ask_llm
-from publisher import start_publisher, send_dm, send_note, send_note_tagged
+#from publisher import start_publisher, send_dm, send_note, send_note_tagged commented out for testing 
 from pynostr.encrypted_dm import EncryptedDirectMessage
 from nip44 import get_conversation_key, decrypt as nip44_decrypt
 

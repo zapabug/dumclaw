@@ -5,6 +5,7 @@ from flask_socketio import SocketIO, emit
 
 from llm import decide_tool, gerald_reply
 from tools.skills.weather import execute
+from tools.skills.publisher.execute import execute
 from events import (
     log_event,
     get_events,
@@ -13,10 +14,11 @@ from events import (
     get_recent_events
 )
 
-
 app = Flask(__name__)
 socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading")
 
+# Publisher mode toggle
+publisher_mode = False
 
 @app.route("/")
 def index():
@@ -27,33 +29,52 @@ def chat():
     message = request.json["message"]
     print("USER:", message)
     log_event("ui_message", message)
-    decision = decide_tool(message)
-    log_event("tool_decision", decision)
-    if decision == "weather":
-        result = get_weather()
-        log_event("weather_result", result)
-        enriched = f"""
+    
+    global publisher_mode
+    
+    if publisher_mode:
+        # Publisher mode: execute publisher skill
+        result = execute(message)
+        log_event("publisher_result", result)
+        return jsonify({"reply": result})
+    else:
+        # Normal mode: use LLM routing
+        decision = decide_tool(message)
+        log_event("tool_decision", decision)
+        
+        if decision == "weather":
+            result = get_weather()
+            log_event("weather_result", result)
+            enriched = f"""
 The weather right now is {result}.
 
 User asked: {message}
 """
-        reply = gerald_reply(enriched)
+            reply = gerald_reply(enriched)
+            log_event("reply", reply)
+            return jsonify({"reply": reply})
+        
+        reply = gerald_reply(f"User: {message}")
         log_event("reply", reply)
         return jsonify({"reply": reply})
-    reply = gerald_reply(f"User: {message}")
-    log_event("reply", reply)
-    return jsonify({"reply": reply})
 
-@app.route("/events")
-def events():
-    return jsonify(get_events())
+@app.route("/toggle-publisher", methods=["POST"])
+def toggle_publisher():
+    global publisher_mode
+    publisher_mode = not publisher_mode
+    return jsonify({"publisher_mode": publisher_mode})
 
 @app.route("/status")
 def status():
     return jsonify({
         "bot": "gerald",
-        "status": "running"
+        "status": "running",
+        "publisher_mode": publisher_mode
     })
+
+@app.route("/events")
+def events():
+    return jsonify(get_events())
 
 @app.route("/realtime")
 def realtime():

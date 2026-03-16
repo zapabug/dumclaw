@@ -104,6 +104,53 @@
             color: #0ff;
             font-size: 10px;
         }
+        .toggle-switch {
+            position: relative;
+            display: inline-block;
+            width: 60px;
+            height: 26px;
+            margin-left: 10px;
+        }
+        .toggle-switch input {
+            opacity: 0;
+            width: 0;
+            height: 0;
+        }
+        .slider {
+            position: absolute;
+            cursor: pointer;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background-color: #ccc;
+            transition: 0.4s;
+        }
+        .slider:before {
+            position: absolute;
+            content: "";
+            height: 18px;
+            width: 18px;
+            left: 4px;
+            bottom: 4px;
+            background-color: white;
+            transition: 0.4s;
+        }
+        input:checked + .slider {
+            background-color: #2196F3;
+        }
+        input:focus + .slider {
+            box-shadow: 0 0 1px #2196F3;
+        }
+        input:checked + .slider:before {
+            transform: translateX(34px);
+        }
+        .slider.round {
+            border-radius: 34px;
+        }
+        .slider.round:before {
+            border-radius: 50%;
+        }
     </style>
 </head>
 <body>
@@ -115,6 +162,11 @@
             <div class="input-section">
                 <input id="cmd" placeholder="Type message here...">
                 <button onclick="send()">Send</button>
+                <label class="toggle-switch">
+                    <input type="checkbox" id="publisherToggle">
+                    <span class="slider round"></span>
+                </label>
+                <span style="color: #ff0; font-size: 12px;">Publisher Mode</span>
             </div>
             <div id="log" class="log-section">
                 <!-- Log entries will be added here -->
@@ -145,6 +197,7 @@
         const log = document.getElementById('log');
         const events = document.getElementById('events');
         const relays = document.getElementById('relays');
+        const publisherToggle = document.getElementById('publisherToggle');
 
         // Socket.IO connection
         const socket = io({
@@ -238,7 +291,8 @@
 
         function displayStatus(status) {
             relays.textContent = `Bot: ${status.bot}
-Status: ${status.status}`;
+Status: ${status.status}
+Publisher Mode: ${status.publisher_mode ? 'ON' : 'OFF'}`;
         }
 
         // Event listeners
@@ -246,6 +300,22 @@ Status: ${status.status}`;
             if (e.key === 'Enter') {
                 send();
             }
+        });
+
+        // Publisher toggle
+        publisherToggle.addEventListener('change', function() {
+            fetch('/toggle-publisher', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' }
+            })
+            .then(response => response.json())
+            .then(data => {
+                displayStatus(data);
+                addLog(`Publisher mode ${data.publisher_mode ? 'enabled' : 'disabled'}`);
+            })
+            .catch(error => {
+                addLog('[error] Failed to toggle publisher mode');
+            });
         });
 
         // Initialize
