@@ -18,7 +18,6 @@ def main():
     )
     
     parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
-    parser.add_argument("command", nargs="?", help="Command to run")
     parser.add_argument("--config", "-c", help="Config file path")
     
     subparsers = parser.add_subparsers(dest="subcommand", help="Available commands")
@@ -63,7 +62,7 @@ def main():
     
     args = parser.parse_args()
     
-    cmd = args.subcommand or args.command
+    cmd = args.subcommand
     
     if cmd == "init":
         from dumclaw.onboarding.wizard import run_wizard
@@ -78,7 +77,7 @@ def main():
         from dumclaw.runtime.agent import show_status
         show_status()
     elif cmd == "config":
-        from dumclaw.config.loader import Config
+        from dumclaw.config import Config
         cfg = Config.load(args.config)
         if args.action == "show":
             cfg.show()

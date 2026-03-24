@@ -1,6 +1,15 @@
 """
-Dumclaw v2 - Nostr Key Generation
-Generate and manage Nostr keypairs
+Dumclaw v2 - Nostr Key Utilities
+
+This module provides low-level cryptographic utilities for Nostr key handling.
+For actual event signing and relay communication, use `nostr_client.py`.
+
+Utilities provided:
+- bech32 encoding/decoding (for npub/nsec parsing)
+- ECC point operations (for pubkey recovery)
+- Hex/npub conversion
+
+Note: Manual ECDSA signing is deprecated. Use nostr_sdk for proper signing.
 """
 
 import hashlib
@@ -122,6 +131,90 @@ def extended_gcd(a: int, b: int):
     y = x1
     return gcd, x, y
 
+
+def sign_message(message_hash: bytes, private_key: int) -> Tuple[int, int]:
+    """
+    Sign a message hash using ECDSA secp256k1.
+    
+    DEPRECATED: Use nostr_sdk.Keys.sign_schnorr() instead.
+    This function produces signatures that may be rejected by some relays.
+    
+    Args:
+    
+    Args:
+        message_hash: 32-byte SHA256 hash of the message
+        private_key: Private key as integer
+    
+    Returns:
+        Tuple of (r, s) signature components
+    """
+    import secrets
+    
+    # Ensure hash is 32 bytes
+    if len(message_hash) != 32:
+        raise ValueError("Message hash must be 32 bytes")
+    
+    # Convert hash to integer
+    e = int.from_bytes(message_hash, 'big') % N
+    
+    # Generate valid signature
+    while True:
+        k = int.from_bytes(secrets.token_bytes(32), 'big') % N
+        if k == 0:
+            continue
+        
+        # Calculate point (r, y)
+        r, y = point_multiply(GX, GY, k)
+        r = r % N
+        
+        if r == 0:
+            continue
+        
+        # Calculate s
+        s = (inv_mod(k, N) * (e + private_key * r)) % N
+        
+        if s == 0:
+            continue
+        
+        # Normalize s to low half (BIP-62)
+        if s > N // 2:
+            s = N - s
+        
+        return r, s
+
+
+def verify_signature(message_hash: bytes, r: int, s: int, pubkey_x: int, pubkey_y: int) -> bool:
+    """
+    Verify an ECDSA signature.
+    
+    Args:
+        message_hash: 32-byte hash of message
+        r, s: Signature components
+        pubkey_x, pubkey_y: Public key coordinates
+    
+    Returns:
+        True if signature is valid
+    """
+    if r < 1 or r >= N or s < 1 or s >= N:
+        return False
+    
+    e = int.from_bytes(message_hash, 'big') % N
+    
+    w = inv_mod(s, N)
+    u1 = (e * w) % N
+    u2 = (r * w) % N
+    
+    # Calculate point: u1 * G + u2 * P
+    gx1, gy1 = point_multiply(GX, GY, u1)
+    gx2, gy2 = point_multiply(pubkey_x, pubkey_y, u2)
+    
+    x, y = point_add(gx1, gy1, gx2, gy2)
+    
+    if x == 0 and y == 0:
+        return False
+    
+    return x % N == r
+
 def point_multiply(gx: int, gy: int, scalar: int):
     """Multiply a point by a scalar using Montgomery ladder."""
     result_x = 0
@@ -211,8 +304,12 @@ def bech32_encode(data: bytes) -> str:
 
 
 def bech32_decode(data: str) -> bytes:
-    """Decode bech32 to data bytes."""
+    """Decode bech32 to data bytes (without checksum)."""
     data = data.lower()
+    
+    # Remove checksum (last 6 characters)
+    if len(data) > 6:
+        data = data[:-6]
     
     values = []
     for char in data:
@@ -287,7 +384,115 @@ class NostrKeypair:
         return f"{self.npub[:12]}...{self.npub[-4:]}"
 
 
+def hex_to_npub(hex_pubkey: str) -> str:
+    """Convert hex pubkey (32 bytes) to npub format.
+    
+    The hex_pubkey should be the 32-byte X coordinate with the parity bit
+    prepended as the highest bit.
+    """
+    hex_pubkey = hex_pubkey.lower()
+    x_with_parity = int(hex_pubkey, 16)
+    
+    # Extract parity from highest bit
+    parity = (x_with_parity >> 255) & 1
+    x = x_with_parity & ~(1 << 255)
+    
+    # Recover Y coordinate
+    y = recover_y(x, parity)
+    
+    return encode_public_key(x, y)
+
+
+def npub_to_hex(npub: str) -> str:
+    """Convert npub to hex pubkey."""
+    x, y = decode_npub(npub)
+    # Add parity bit to X
+    x_with_parity = x | ((y & 1) << 255)
+    return x_with_parity.to_bytes(32, 'big').hex()
+
+
+def create_nostr_event(kind: int, content: str, tags: list, privkey: str) -> dict:
+    """
+    Create and sign a Nostr event.
+    
+    DEPRECATED: Use NostrClient from nostr_client.py instead.
+    This function may produce signatures rejected by relays.
+    Use: from dumclaw.network.nostr_client import NostrClient
+         client = NostrClient()
+         event = await client.create_text_note(content)
+         await client.publish(event, relay_url)
+    
+    Args:
+    
+    Args:
+        kind: Event kind (4 = DM, 1 = text note, etc.)
+        content: Event content
+        tags: List of tags
+        privkey: nsec string or hex private key
+    
+    Returns:
+        Signed event dict ready for relay
+    """
+    import secrets
+    import hashlib
+    import json
+    import time
+    
+    # Parse private key
+    if privkey.startswith("nsec"):
+        privkey_bytes = decode_nsec(privkey)
+    else:
+        privkey_bytes = bytes.fromhex(privkey)
+    
+    privkey_int = int.from_bytes(privkey_bytes, 'big')
+    
+    # Get public key
+    pub_x, pub_y = point_multiply(GX, GY, privkey_int)
+    pubkey_hex = pub_x.to_bytes(32, 'big').hex()
+    
+    # Create event
+    created_at = int(time.time())
+    
+    event = {
+        "kind": kind,
+        "content": content,
+        "tags": tags,
+        "created_at": created_at,
+        "pubkey": pubkey_hex
+    }
+    
+    # Serialize for event ID (without id and sig)
+    serial = json.dumps([
+        0,
+        event["pubkey"],
+        event["created_at"],
+        event["kind"],
+        event["tags"],
+        event["content"]
+    ], separators=(',', ':'))
+    
+    # Compute event ID (SHA256 of serialized event)
+    event["id"] = hashlib.sha256(serial.encode()).digest().hex()
+    
+    # Sign the event ID
+    event_id_bytes = bytes.fromhex(event["id"])
+    r, s = sign_message(event_id_bytes, privkey_int)
+    
+    # Add signature (64 bytes = 128 hex chars)
+    event["sig"] = f"{r:064x}{s:064x}"
+    
+    return event
+
+
 if __name__ == "__main__":
+    import warnings
+    warnings.warn(
+        "Manual key generation is deprecated. Use NostrClient from "
+        "dumclaw.network.nostr_client instead.",
+        DeprecationWarning,
+        stacklevel=2
+    )
+    
     print("Generating new Nostr keypair...\n")
     
     keypair = NostrKeypair.generate()
@@ -298,3 +503,4 @@ if __name__ == "__main__":
     print(f"\nMasked display:")
     print(f"  npub: {keypair.mask_npub()}")
     print(f"  nsec: {keypair.mask_nsec()}")
+    print("\nNOTE: For proper signing, use NostrClient from nostr_client.py")

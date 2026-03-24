@@ -1,8 +1,29 @@
 # Dumclaw v2 - Implementation Plan
 
-> **Version:** 2.0  
+> **Version:** 2.1  
 > **Last Updated:** 2026-03-24  
-> **Status:** ✅ ALL PHASES COMPLETE
+> **Status:** ✅ NOSTR-SDK INTEGRATION COMPLETE
+
+## Nostr Implementation (v2.1)
+
+### Changes
+- **nostr-sdk** for proper event signing (replaces manual ECDSA)
+- **NIP-44** encryption for DMs (NIP-04 deprecated)
+- **Multi-relay** publishing for redundancy
+- **NIP-46** remote signer support (user-controlled signing)
+
+### Files Updated
+- `src/dumclaw/network/nostr_client.py` - NEW: nostr-sdk wrapper
+- `src/dumclaw/network/keys.py` - Deprecated manual signing, kept utilities
+- `src/dumclaw/config/__init__.py` - Added signing mode config
+- `src/dumclaw/runtime/agent.py` - Integrated NostrClient
+
+### Test Results
+```
+11/11 tests passed - ALL TESTS PASSED
+```
+
+---
 
 ---
 
