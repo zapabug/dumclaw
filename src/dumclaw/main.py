@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""
+Dumclaw v2 - Local AI Agent Platform
+Main CLI entry point
+"""
+
+import argparse
+import sys
+import os
+from pathlib import Path
+
+VERSION = "2.0.0"
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog="dumclaw",
+        description="Dumclaw v2 - Local AI Agent Platform"
+    )
+    
+    parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
+    parser.add_argument("command", nargs="?", help="Command to run")
+    parser.add_argument("--config", "-c", help="Config file path")
+    
+    subparsers = parser.add_subparsers(dest="subcommand", help="Available commands")
+    
+    # init command
+    init_parser = subparsers.add_parser("init", help="Initialize Dumclaw")
+    init_parser.add_argument("--name", default="Gerald", help="Agent name")
+    init_parser.add_argument("--force", action="store_true", help="Force reinitialize")
+    
+    # start command
+    start_parser = subparsers.add_parser("start", help="Start Dumclaw agent")
+    start_parser.add_argument("--daemon", action="store_true", help="Run as daemon")
+    start_parser.add_argument("--verbose", "-v", action="store_true", help="Verbose output")
+    
+    # stop command
+    subparsers.add_parser("stop", help="Stop Dumclaw agent")
+    
+    # status command
+    status_parser = subparsers.add_parser("status", help="Show agent status")
+    
+    # config command
+    config_parser = subparsers.add_parser("config", help="Manage configuration")
+    config_parser.add_argument("action", choices=["show", "set", "get"], help="Config action")
+    config_parser.add_argument("key", nargs="?", help="Config key")
+    config_parser.add_argument("value", nargs="?", help="Config value")
+    
+    # skills command
+    skills_parser = subparsers.add_parser("skills", help="Manage skills")
+    skills_parser.add_argument("action", choices=["list", "install", "remove"], help="Skills action")
+    skills_parser.add_argument("name", nargs="?", help="Skill name")
+    
+    # memory command
+    memory_parser = subparsers.add_parser("memory", help="Memory management")
+    memory_parser.add_argument("action", choices=["stats", "search", "export", "import"], help="Memory action")
+    memory_parser.add_argument("query", nargs="?", help="Search query")
+    memory_parser.add_argument("--file", help="File path for export/import")
+    
+    # web command
+    web_parser = subparsers.add_parser("web", help="Start web interface")
+    web_parser.add_argument("--port", type=int, default=8080, help="Web port")
+    web_parser.add_argument("--host", default="localhost", help="Web host")
+    
+    args = parser.parse_args()
+    
+    if args.command == "init":
+        from dumclaw.onboarding.wizard import run_wizard
+        run_wizard(name=args.name, force=args.force)
+    elif args.command == "start":
+        from dumclaw.runtime.agent import start_agent
+        start_agent(daemon=args.daemon, verbose=args.verbose)
+    elif args.command == "stop":
+        from dumclaw.runtime.agent import stop_agent
+        stop_agent()
+    elif args.command == "status":
+        from dumclaw.runtime.agent import show_status
+        show_status()
+    elif args.command == "config":
+        from dumclaw.config.loader import Config
+        cfg = Config.load(args.config)
+        if args.action == "show":
+            cfg.show()
+        elif args.action == "get" and args.key:
+            print(cfg.get(args.key))
+        elif args.action == "set" and args.key and args.value:
+            cfg.set(args.key, args.value)
+            cfg.save()
+    elif args.command == "skills":
+        from dumclaw.skills.registry import SkillRegistry
+        registry = SkillRegistry()
+        if args.action == "list":
+            registry.list()
+        elif args.action == "install" and args.name:
+            registry.install(args.name)
+        elif args.action == "remove" and args.name:
+            registry.remove(args.name)
+    elif args.command == "memory":
+        from dumclaw.memory.database import MemoryDB
+        db = MemoryDB()
+        if args.action == "stats":
+            db.show_stats()
+        elif args.action == "search" and args.query:
+            db.search(args.query)
+        elif args.action == "export" and args.file:
+            db.export(args.file)
+        elif args.action == "import" and args.file:
+            db.import_data(args.file)
+    elif args.command == "web":
+        from dumclaw.ui.web import start_web
+        start_web(host=args.host, port=args.port)
+    elif args.command == "shell":
+        from dumclaw.ui.shell import start_shell
+        start_shell()
+    else:
+        print_banner()
+        print("Usage: dumclaw <command> [options]")
+        print()
+        print("Commands:")
+        print("  init       Initialize Dumclaw agent")
+        print("  start      Start the agent")
+        print("  stop       Stop the agent")
+        print("  status     Show agent status")
+        print("  config     Manage configuration")
+        print("  skills     Manage skills")
+        print("  memory     Memory management")
+        print("  web        Start web interface")
+        print("  shell      Start interactive shell")
+        print()
+        print("Run 'dumclaw <command> --help' for more info")
+
+def print_banner():
+    print(f"""
+    ██████╗  ██████╗  ██████╗ ███╗   ███╗    ██╗███╗   ██╗
+    ██╔══██╗██╔════╝ ██╔═══██╗████╗ ████║   ███████║████╗ ███║
+    ██████╔╝██║  ███╗██║   ██║██╔████╔██║   ╚════██║██╔████╔██║
+    ██╔═══╝ ██║   ██║██║   ██║██║╚██╔╝██║      ██╔╝██║╚██╔╝██║
+    ██║     ╚██████╔╝╚██████╔╝██║ ╚═╝ ██║      ██║ ██║ ╚═╝ ██║
+    ╚═╝      ╚═════╝  ╚═════╝ ╚═╝     ╚═╝      ╚═╝ ╚═╝     ╚═╝
+    
+    v{VERSION} - Local AI Platform
+    """)
+
+if __name__ == "__main__":
+    main()
