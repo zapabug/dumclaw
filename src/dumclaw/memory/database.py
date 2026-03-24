@@ -12,6 +12,9 @@ from typing import List, Optional, Dict, Any
 
 from dumclaw.config import Config
 
+BOLD = "\033[1m"
+RESET = "\033[0m"
+
 @dataclass
 class Interaction:
     """Represents a user-agent interaction."""

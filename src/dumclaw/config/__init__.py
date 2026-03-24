@@ -16,6 +16,10 @@ DEFAULT_CONFIG = {
         "nsec": None,
         "persona": "grumpy",
     },
+    "signing": {
+        "mode": "bot_keys",  # "bot_keys" or "nip46"
+        "nip46_uri": None,   # NIP-46 connection URI (for nip46 mode)
+    },
     "network": {
         "mode": "nostr_web",
         "relay": "wss://relay.snort.social",

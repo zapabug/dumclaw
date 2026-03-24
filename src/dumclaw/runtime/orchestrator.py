@@ -80,24 +80,24 @@ Rules:
 5. If a task can't be broken down, use a single step
 
 Respond with JSON only:
-{
+{{
   "task_id": "unique_id",
   "summary": "what this task accomplishes",
   "steps": [
-    {
+    {{
       "id": "step_1",
       "action": "action_name",
-      "params": {"param1": "value1"},
+      "params": {{"param1": "value1"}},
       "dependencies": []
-    },
-    {
+    }},
+    {{
       "id": "step_2", 
       "action": "action_name",
-      "params": {"param1": "value1"},
+      "params": {{"param1": "value1"}},
       "dependencies": ["step_1"]
-    }
+    }}
   ]
-}"""
+}}"""
 
     def __init__(self, llm_client: OllamaClient, model: str):
         self.llm = llm_client

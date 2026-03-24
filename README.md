@@ -14,6 +14,16 @@ Privacy by default. Nostr-powered. Works with small models (1B-4B). Connects to 
 - **Three Tiers**: Dumclaw (<7B), Dumbclaw (7B+), Dumbclaw Pro (hybrid)
 - **Memory System**: Learns from interactions, embeds automatically
 - **ContextVM Integration**: Share workarounds and skills with sats
+- **Multi-Relay**: Publishes to multiple relays for redundancy
+- **NIP-46 Support**: User-controlled signing via remote signer
+
+## Nostr Implementation
+
+Dumclaw uses `nostr-sdk` for proper event signing:
+- **Bot Keys Mode**: Autonomous signing with generated nsec
+- **NIP-46 Mode**: User approves all signing actions via wallet
+- **NIP-44 Encryption**: DMs encrypted with modern NIP-44 (not deprecated NIP-04)
+- **Multi-Relay**: Events published to 4 relays by default
 
 ## Quick Start
 
