@@ -63,19 +63,21 @@ def main():
     
     args = parser.parse_args()
     
-    if args.command == "init":
+    cmd = args.subcommand or args.command
+    
+    if cmd == "init":
         from dumclaw.onboarding.wizard import run_wizard
         run_wizard(name=args.name, force=args.force)
-    elif args.command == "start":
+    elif cmd == "start":
         from dumclaw.runtime.agent import start_agent
         start_agent(daemon=args.daemon, verbose=args.verbose)
-    elif args.command == "stop":
+    elif cmd == "stop":
         from dumclaw.runtime.agent import stop_agent
         stop_agent()
-    elif args.command == "status":
+    elif cmd == "status":
         from dumclaw.runtime.agent import show_status
         show_status()
-    elif args.command == "config":
+    elif cmd == "config":
         from dumclaw.config.loader import Config
         cfg = Config.load(args.config)
         if args.action == "show":
@@ -85,7 +87,7 @@ def main():
         elif args.action == "set" and args.key and args.value:
             cfg.set(args.key, args.value)
             cfg.save()
-    elif args.command == "skills":
+    elif cmd == "skills":
         from dumclaw.skills.registry import SkillRegistry
         registry = SkillRegistry()
         if args.action == "list":
@@ -94,7 +96,7 @@ def main():
             registry.install(args.name)
         elif args.action == "remove" and args.name:
             registry.remove(args.name)
-    elif args.command == "memory":
+    elif cmd == "memory":
         from dumclaw.memory.database import MemoryDB
         db = MemoryDB()
         if args.action == "stats":
@@ -105,10 +107,10 @@ def main():
             db.export(args.file)
         elif args.action == "import" and args.file:
             db.import_data(args.file)
-    elif args.command == "web":
+    elif cmd == "web":
         from dumclaw.ui.web import start_web
         start_web(host=args.host, port=args.port)
-    elif args.command == "shell":
+    elif cmd == "shell":
         from dumclaw.ui.shell import start_shell
         start_shell()
     else:
