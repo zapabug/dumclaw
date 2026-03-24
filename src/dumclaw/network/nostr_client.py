@@ -177,8 +177,49 @@ class NostrClient:
         if self.signing_mode == SigningMode.BOT_KEYS:
             return self.keys is not None
         elif self.signing_mode == SigningMode.NIP46:
-            return self.keys is not None  # npub known, but signing delegated
+            return self.keys is not None and self.nip46_signer is not None
         return False
+    
+    async def connect_bunker(self, bunker_uri: str) -> str:
+        """
+        Connect to NIP-46 bunker (remote signer).
+        
+        Args:
+            bunker_uri: NIP-46 bunker URI (from wallet)
+            
+        Returns:
+            Bot's public key as assigned by bunker
+        """
+        from datetime import timedelta
+        from nostr_sdk import NostrConnectUri, NostrConnect, RelayOptions
+        
+        print(f"{BOLD}[NIP-46]{RESET} Connecting to bunker...")
+        print(f"{BOLD}[NIP-46]{RESET} → Please APPROVE connection in your wallet")
+        
+        # Parse bunker URI
+        uri = NostrConnectUri.parse(bunker_uri)
+        
+        # Generate app keys (bot's identity)
+        self.keys = Keys.generate()
+        
+        # Create NostrConnect signer
+        opts = RelayOptions()
+        self.nip46_signer = NostrConnect(
+            uri,
+            self.keys,
+            timedelta(seconds=120),
+            opts
+        )
+        
+        # Get assigned public key from bunker
+        print(f"{BOLD}[NIP-46]{RESET} Waiting for connection approval...")
+        
+        pubkey = await self.nip46_signer.get_public_key()
+        self.npub = str(pubkey)
+        
+        print(f"{BOLD}[NIP-46]{RESET} ✓ Connected! Bot npub: {self.npub}")
+        
+        return self.npub
     
     # === Event Creation ===
     
@@ -307,22 +348,19 @@ class NostrClient:
         This sends a sign request to the connected user's wallet
         and waits for their approval.
         """
-        request_id = unsigned.id()
+        if not self.nip46_signer:
+            raise NostrClientError("NIP-46 signer not connected. Call connect_bunker() first.")
         
-        future = asyncio.get_event_loop().create_future()
-        self.nip46_pending[request_id] = future
-        
-        print(f"{BOLD}[NIP-46]{RESET} Signature request sent, waiting for user approval...")
+        print(f"{BOLD}[NIP-46]{RESET} Signing request sent...")
+        print(f"{BOLD}[NIP-46]{RESET} → Please APPROVE signing in your wallet")
         
         try:
-            sig = await asyncio.wait_for(
-                future,
-                timeout=120.0
-            )
+            signed_event = await self.nip46_signer.sign_event(unsigned)
+            sig = signed_event.signature()
+            print(f"{BOLD}[NIP-46]{RESET} ✓ Event signed!")
             return sig
-        except asyncio.TimeoutError:
-            del self.nip46_pending[request_id]
-            raise NostrClientError("User did not approve signature request (timeout)")
+        except Exception as e:
+            raise NostrClientError(f"NIP-46 signing failed: {e}")
     
     def _build_signed_event(self, unsigned, sig: str) -> SignedEvent:
         """Build SignedEvent from unsigned event and signature (for NIP-46)."""
