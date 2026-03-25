@@ -1,59 +1,60 @@
 """
 Dumclaw v2 - Gift Wrap Handler (NIP-17)
-Handle NIP-17 encrypted gift wraps for private messaging
+Handle NIP-17 encrypted gift wraps for private messaging.
+
+Uses nostr-sdk for proper event handling and NIP-44 encryption.
+Supports both BOT_KEYS and NIP-46 signing modes.
 """
 
 import json
-import base64
+import time
 import secrets
+import hashlib
 from dataclasses import dataclass
-from typing import Optional, Tuple
-from Crypto.Cipher import ChaCha20
-from Crypto.Hash import SHA256
+from typing import Optional, Union
+
+try:
+    from nostr_sdk import (
+        Keys, EventBuilder, SecretKey, PublicKey,
+        Kind, nip44_encrypt, nip44_decrypt, Nip44Version,
+        generate_shared_key, NostrSigner, Tag
+    )
+    NOSTR_SDK_AVAILABLE = True
+except ImportError:
+    NOSTR_SDK_AVAILABLE = False
+
 
 @dataclass
-class GiftWrap:
-    """A NIP-17 gift wrap message."""
-    seal_pubkey: str
-    iv: bytes
-    ciphertext: bytes
-    ephemeral_pubkey: str
-    nonce: bytes
-    
-@dataclass  
 class UnwrappedMessage:
-    """The unwrapped inner message."""
+    """The unwrapped inner message from a gift wrap."""
     content: str
     sender_pubkey: str
     recipient_pubkey: str
     tags: list
     kind: int
+    rumor_id: Optional[str] = None
+
 
 class GiftWrapHandler:
     """
     Handle NIP-17 gift wraps.
     
-    Gift wraps allow users to send encrypted messages where:
-    - The sender is anonymous (ephemeral key)
-    - Only the recipient can unwrap (via #p tag)
-    - Relay cannot see content or sender
-    
-    Flow:
-    1. User sends encrypted gift wrap to relay
-    2. Relay cannot see inside (encrypted with recipient's key)
-    3. Dumclaw receives gift wrap, unwraps with its private key
-    4. Dumclaw sees sender's ephemeral pubkey (not real identity)
-    5. Dumclaw sends reply via gift wrap back to user
+    Unwraps incoming gift wraps to reveal the message content.
     """
     
-    def __init__(self, recipient_privkey: bytes):
+    def __init__(self, recipient_privkey_hex: str):
         """
         Initialize handler with recipient's private key.
         
         Args:
-            recipient_privkey: 32-byte private key (not nsec encoded)
+            recipient_privkey_hex: Private key as hex string (64 chars)
         """
-        self.recipient_privkey = recipient_privkey
+        if not NOSTR_SDK_AVAILABLE:
+            raise ImportError("nostr-sdk required: pip install nostr-sdk")
+        
+        self.recipient_privkey_hex = recipient_privkey_hex
+        self.keys = Keys(SecretKey.parse(recipient_privkey_hex))
+        self.recipient_pubkey = self.keys.public_key()
     
     def unwrap(self, gift_wrap_data: dict) -> Optional[UnwrappedMessage]:
         """
@@ -66,346 +67,305 @@ class GiftWrapHandler:
             UnwrappedMessage if successful, None if failed
         """
         try:
-            # Extract gift wrap components
             content = gift_wrap_data.get("content", "")
-            pubkey = gift_wrap_data.get("pubkey", "")
-            kind = gift_wrap_data.get("kind", 0)
+            ephemeral_pubkey_hex = gift_wrap_data.get("pubkey", "")
             tags = gift_wrap_data.get("tags", [])
             
-            if kind != 1059:  # NIP-17 gift wrap kind
+            recipient_pubkey = None
+            for tag in tags:
+                if tag and tag[0] == "p":
+                    recipient_pubkey = tag[1]
+                    break
+            
+            if not recipient_pubkey:
                 return None
             
-            # Decode the gift wrap seal
-            seal = self._decode_seal(content)
-            if not seal:
+            if recipient_pubkey.lower() != self.recipient_pubkey.to_hex().lower():
                 return None
             
-            # Decrypt the seal to get the inner event
-            inner_event = self._decrypt_seal(seal)
-            if not inner_event:
+            ephemeral_pk = PublicKey.parse(ephemeral_pubkey_hex)
+            
+            try:
+                decrypted_seal = nip44_decrypt(
+                    self.keys.secret_key(),
+                    ephemeral_pk,
+                    content
+                )
+            except Exception:
                 return None
             
-            # Parse the inner event
-            return self._parse_inner_event(inner_event, pubkey, tags)
+            seal_data = json.loads(decrypted_seal)
+            sender_pubkey = seal_data.get("pubkey", "")
+            
+            sender_pk = PublicKey.parse(sender_pubkey)
+            encrypted_rumor = seal_data.get("content", "")
+            
+            try:
+                decrypted_rumor = nip44_decrypt(
+                    self.keys.secret_key(),
+                    sender_pk,
+                    encrypted_rumor
+                )
+            except Exception:
+                return None
+            
+            rumor_data = json.loads(decrypted_rumor)
+            
+            return UnwrappedMessage(
+                content=rumor_data.get("content", ""),
+                sender_pubkey=rumor_data.get("pubkey", sender_pubkey),
+                recipient_pubkey=recipient_pubkey,
+                tags=rumor_data.get("tags", []),
+                kind=rumor_data.get("kind", 14),
+                rumor_id=rumor_data.get("id", "")
+            )
             
         except Exception as e:
             print(f"Error unwrapping gift wrap: {e}")
             return None
-    
-    def _decode_seal(self, content: str) -> Optional[dict]:
-        """Decode base64-encoded seal from gift wrap content."""
-        try:
-            # Gift wrap content is base64-encoded JSON
-            decoded = base64.b64decode(content)
-            return json.loads(decoded)
-        except Exception:
-            return None
-    
-    def _decrypt_seal(self, seal: dict) -> Optional[dict]:
-        """
-        Decrypt the seal using recipient's private key.
-        
-        Seal format:
-        {
-            "iv": base64,
-            "ephemeralKey": hex,
-            "ciphertext": base64
-        }
-        """
-        try:
-            iv = base64.b64decode(seal["iv"])
-            ephemeral_key = bytes.fromhex(seal["ephemeralKey"])
-            ciphertext = base64.b64decode(seal["ciphertext"])
-            
-            # Derive shared secret using ECDH
-            shared_x, shared_y = self._ecdh(
-                ephemeral_key,
-                self.recipient_privkey
-            )
-            
-            # Create encryption key from shared secret
-            key = self._derive_key(shared_x.to_bytes(32, 'big'), b"nip17-seal-v1")
-            
-            # Decrypt with ChaCha20
-            cipher = ChaCha20.new(key=key, nonce=iv)
-            plaintext = cipher.decrypt(ciphertext)
-            
-            # Parse inner event
-            return json.loads(plaintext.decode('utf-8'))
-            
-        except Exception as e:
-            print(f"Seal decryption failed: {e}")
-            return None
-    
-    def _parse_inner_event(
-        self,
-        inner: dict,
-        recipient_pubkey: str,
-        outer_tags: list
-    ) -> UnwrappedMessage:
-        """Parse the inner event from the gift wrap."""
-        return UnwrappedMessage(
-            content=inner.get("content", ""),
-            sender_pubkey=inner.get("pubkey", ""),
-            recipient_pubkey=recipient_pubkey,
-            tags=inner.get("tags", []),
-            kind=inner.get("kind", 0)
-        )
-    
-    def _ecdh(self, pubkey_bytes: bytes, privkey_bytes: bytes) -> Tuple[int, int]:
-        """
-        ECDH key exchange.
-        
-        Computes shared point from own private key and peer's public key.
-        """
-        # secp256k1 constants
-        P = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
-        GX = 0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798
-        GY = 0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8
-        
-        # Point multiplication
-        privkey_int = int.from_bytes(privkey_bytes, 'big')
-        pubkey_x, pubkey_y = self._point_multiply(GX, GY, privkey_int)
-        
-        return pubkey_x, pubkey_y
-    
-    def _point_multiply(self, gx: int, gy: int, scalar: int) -> Tuple[int, int]:
-        """Multiply point by scalar."""
-        # Simplified - would use proper secp256k1 implementation
-        P = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
-        
-        def inv_mod(a: int) -> int:
-            return pow(a, -1, P)
-        
-        def point_add(x1, y1, x2, y2):
-            if x1 == 0 and y1 == 0:
-                return x2, y2
-            if x2 == 0 and y2 == 0:
-                return x1, y1
-            
-            if x1 == x2:
-                if y1 == y2:
-                    s = ((3 * x1 * x1) * inv_mod(2 * y1)) % P
-                else:
-                    return 0, 0
-            else:
-                s = ((y2 - y1) * inv_mod(x2 - x1)) % P
-            
-            x3 = (s * s - x1 - x2) % P
-            y3 = (s * (x1 - x3) - y1) % P
-            return x3, y3
-        
-        result_x, result_y = 0, 0
-        temp_x, temp_y = gx, gy
-        
-        for i in range(256):
-            if (scalar >> i) & 1:
-                if result_x == 0 and result_y == 0:
-                    result_x, result_y = temp_x, temp_y
-                else:
-                    result_x, result_y = point_add(result_x, result_y, temp_x, temp_y)
-            
-            if temp_x == 0 and temp_y == 0:
-                pass
-            else:
-                temp_x, temp_y = point_add(temp_x, temp_y, temp_x, temp_y)
-        
-        return result_x, result_y
-    
-    def _derive_key(self, shared_secret: bytes, context: bytes) -> bytes:
-        """Derive encryption key from shared secret."""
-        h = SHA256.new()
-        h.update(context)
-        h.update(shared_secret)
-        h.update(context)
-        return h.digest()
 
 
 class GiftWrapCreator:
-    """Create gift wraps for outgoing messages."""
+    """
+    Create NIP-17 gift wraps for outgoing messages.
     
-    def __init__(self, sender_privkey: bytes):
+    Supports both BOT_KEYS and NIP-46 signing modes.
+    For NIP-46, the rumor and seal are signed via the remote signer.
+    The gift wrap itself uses an ephemeral key (anonymous).
+    
+    Flow:
+    1. Create rumor (kind 14) with message content
+    2. Sign rumor with sender's real key (via NIP-46 if available)
+    3. Create seal (kind 13) - encrypts rumor
+    4. Sign seal with sender's real key (via NIP-46 if available)
+    5. Create gift wrap (kind 1059) - uses ephemeral key
+    """
+    
+    def __init__(
+        self,
+        keys: Keys,
+        nip46_signer=None
+    ):
         """
-        Initialize with sender's private key.
+        Initialize with sender's keys.
         
         Args:
-            sender_privkey: 32-byte private key
+            keys: nostr-sdk Keys object (for pubkey and encryption)
+            nip46_signer: Optional Nip46Signer for remote signing
         """
-        self.sender_privkey = sender_privkey
-        self.sender_pubkey = self._derive_pubkey(sender_privkey)
+        if not NOSTR_SDK_AVAILABLE:
+            raise ImportError("nostr-sdk required: pip install nostr-sdk")
+        
+        self.keys = keys
+        self.nip46_signer = nip46_signer
     
-    def create(
+    def _compute_event_id(self, event_dict: dict) -> str:
+        """
+        Compute event ID as sha256 of serialized event.
+        
+        Per NIP-01, the ID is computed from:
+        [0, pubkey, created_at, kind, tags, content]
+        
+        The id and sig fields are NOT included in the hash.
+        """
+        # Build the serialization array (without id and sig)
+        parts = [
+            0,  # Always 0
+            event_dict["pubkey"],
+            event_dict["created_at"],
+            event_dict["kind"],
+            event_dict["tags"],
+            event_dict["content"]
+        ]
+        serialized = json.dumps(parts, separators=(',', ':'), ensure_ascii=False)
+        return hashlib.sha256(serialized.encode()).hexdigest()
+    
+    async def _sign_event(self, event_dict: dict) -> str:
+        """
+        Sign an event via NIP-46 if available, otherwise local keys.
+        
+        Args:
+            event_dict: Unsigned event dict
+            
+        Returns:
+            Signature as hex string
+        """
+        if self.nip46_signer:
+            # Route through NIP-46 bunker - user must approve
+            print(f"{'[NIP-46]'} Signing request via bunker...")
+            print(f"{'[NIP-46]'} → Please APPROVE signing in your wallet")
+            
+            signed = await self.nip46_signer.sign_event(event_dict)
+            return signed["sig"]
+        else:
+            # Local signing
+            event_json = json.dumps(event_dict, separators=(',', ':'), ensure_ascii=False)
+            event_id = hashlib.sha256(event_json.encode()).hexdigest()
+            event_dict["id"] = event_id
+            
+            # Sign with keys (expects 32 bytes, returns hex string)
+            sig = self.keys.sign_schnorr(bytes.fromhex(event_id))
+            return sig
+    
+    async def create_gift_wrap_async(
         self,
         content: str,
         recipient_pubkey: str,
-        kind: int = 4,
-        tags: Optional[list] = None
-    ) -> str:
+        reply_to: Optional[str] = None
+    ) -> dict:
         """
-        Create a gift wrap for sending to a recipient.
+        Create a NIP-17 gift wrap asynchronously.
+        
+        Signs rumor and seal via NIP-46 bunker if available.
         
         Args:
             content: Message content
             recipient_pubkey: Recipient's public key (hex)
-            kind: Inner event kind (default 4 for encrypted DM)
-            tags: Additional tags for inner event
+            reply_to: Optional event ID to reply to
             
         Returns:
-            Base64-encoded seal suitable for gift wrap content
+            Gift wrap event dict ready for publishing
         """
-        # Generate ephemeral keypair
-        ephemeral_priv = secrets.token_bytes(32)
-        ephemeral_pub = self._derive_pubkey(ephemeral_priv)
+        recipient = PublicKey.parse(recipient_pubkey)
+        sender_pubkey = self.keys.public_key()
+        sender_pubkey_hex = sender_pubkey.to_hex()
         
-        # Create inner event
-        inner_event = {
-            "pubkey": self.sender_pubkey.hex(),
-            "created_at": 0,  # Will be set by relay
-            "kind": kind,
-            "tags": tags or [],
-            "content": content,
-            "id": "",  # Will be computed
-            "sig": ""  # Will be computed
+        # =====================
+        # Step 1: Create rumor (kind 14)
+        # =====================
+        tags = [["p", recipient_pubkey]]
+        if reply_to:
+            tags.append(["e", reply_to])
+        
+        rumor_created_at = int(time.time())
+        
+        rumor = {
+            "kind": 14,
+            "pubkey": sender_pubkey_hex,
+            "created_at": rumor_created_at,
+            "tags": tags,
+            "content": content
         }
         
-        # Compute inner event id
-        inner_event["id"] = self._compute_event_id(inner_event)
+        # Compute rumor id
+        rumor["id"] = self._compute_event_id(rumor)
         
-        # Encrypt inner event
-        seal = self._encrypt_inner(inner_event, recipient_pubkey, ephemeral_priv, ephemeral_pub)
+        # Sign rumor via NIP-46 or local
+        print(f"{'[GiftWrap]'} Signing rumor (kind 14)...")
+        rumor["sig"] = await self._sign_event(rumor)
         
-        return base64.b64encode(json.dumps(seal).encode()).decode()
+        # =====================
+        # Step 2: Create seal (kind 13)
+        # =====================
+        # Encrypt rumor with conversation key
+        conv_key = generate_shared_key(self.keys.secret_key(), recipient)
+        encrypted_rumor = nip44_encrypt(
+            self.keys.secret_key(),
+            recipient,
+            json.dumps(rumor),
+            Nip44Version.V2
+        )
+        
+        seal_created_at = rumor_created_at
+        
+        seal = {
+            "kind": 13,
+            "pubkey": sender_pubkey_hex,
+            "created_at": seal_created_at,
+            "tags": [],
+            "content": encrypted_rumor
+        }
+        
+        # Compute seal id and sign
+        seal["id"] = self._compute_event_id(seal)
+        print(f"{'[GiftWrap]'} Signing seal (kind 13)...")
+        seal["sig"] = await self._sign_event(seal)
+        
+        # =====================
+        # Step 3: Create gift wrap (kind 1059)
+        # =====================
+        # Generate ephemeral keypair for anonymity
+        ephemeral_keys = Keys.generate()
+        ephemeral_sk = ephemeral_keys.secret_key()
+        ephemeral_pk = ephemeral_keys.public_key()
+        
+        # Encrypt seal with ephemeral key
+        wrap_key = generate_shared_key(ephemeral_sk, recipient)
+        encrypted_seal = nip44_encrypt(
+            ephemeral_sk,
+            recipient,
+            json.dumps(seal),
+            Nip44Version.V2
+        )
+        
+        gift_wrap_created_at = rumor_created_at
+        
+        gift_wrap = {
+            "kind": 1059,
+            "pubkey": ephemeral_pk.to_hex(),
+            "created_at": gift_wrap_created_at,
+            "tags": [["p", recipient_pubkey]],
+            "content": encrypted_seal
+        }
+        
+        # Compute gift wrap id
+        gift_wrap["id"] = self._compute_event_id(gift_wrap)
+        
+        # Sign gift wrap with ephemeral key (anonymous)
+        # sign_schnorr expects 32 bytes of id and returns hex string
+        gift_wrap["sig"] = ephemeral_keys.sign_schnorr(bytes.fromhex(gift_wrap["id"]))
+        
+        print(f"{'[GiftWrap]'} Gift wrap created (ephemeral: {ephemeral_pk.to_hex()[:16]}...)")
+        
+        return gift_wrap
     
-    def _derive_pubkey(self, privkey: bytes) -> bytes:
-        """Derive public key from private key."""
-        # Simplified - would use proper secp256k1
-        P = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
-        GX = 0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798
-        GY = 0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8
-        
-        priv_int = int.from_bytes(privkey, 'big')
-        
-        def inv_mod(a: int) -> int:
-            return pow(a, -1, P)
-        
-        def point_add(x1, y1, x2, y2):
-            if x1 == 0 and y1 == 0:
-                return x2, y2
-            if x2 == 0 and y2 == 0:
-                return x1, y1
-            if x1 == x2:
-                if y1 == y2:
-                    s = ((3 * x1 * x1) * inv_mod(2 * y1)) % P
-                else:
-                    return 0, 0
-            else:
-                s = ((y2 - y1) * inv_mod(x2 - x1)) % P
-            x3 = (s * s - x1 - x2) % P
-            y3 = (s * (x1 - x3) - y1) % P
-            return x3, y3
-        
-        result_x, result_y = 0, 0
-        temp_x, temp_y = GX, GY
-        
-        for i in range(256):
-            if (priv_int >> i) & 1:
-                if result_x == 0 and result_y == 0:
-                    result_x, result_y = temp_x, temp_y
-                else:
-                    result_x, result_y = point_add(result_x, result_y, temp_x, temp_y)
-            if temp_x != 0 or temp_y != 0:
-                temp_x, temp_y = point_add(temp_x, temp_y, temp_x, temp_y)
-        
-        return result_x.to_bytes(32, 'big')
-    
-    def _encrypt_inner(
+    def create_gift_wrap(
         self,
-        inner_event: dict,
+        content: str,
         recipient_pubkey: str,
-        ephemeral_priv: bytes,
-        ephemeral_pub: bytes
+        reply_to: Optional[str] = None
     ) -> dict:
-        """Encrypt inner event into a seal."""
-        # Generate IV
-        iv = secrets.token_bytes(12)
+        """
+        Create a NIP-17 gift wrap (sync wrapper).
+        """
+        import asyncio
         
-        # Serialize inner event
-        plaintext = json.dumps(inner_event).encode('utf-8')
+        async def _create():
+            return await self.create_gift_wrap_async(content, recipient_pubkey, reply_to)
         
-        # Derive shared secret (ECDH with recipient)
-        recipient_pubkey_int = int.from_bytes(bytes.fromhex(recipient_pubkey), 'big')
-        P = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
-        GX = 0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798
-        GY = 0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8
-        
-        # Point multiplication for shared secret
-        shared_x, _ = self._point_multiply(GX, GY, recipient_pubkey_int)
-        
-        # Derive key
-        key_material = shared_x.to_bytes(32, 'big')
-        h = SHA256.new()
-        h.update(b"nip17-seal-v1")
-        h.update(key_material)
-        h.update(b"nip17-seal-v1")
-        key = h.digest()
-        
-        # Encrypt
-        cipher = ChaCha20.new(key=key, nonce=iv)
-        ciphertext = cipher.encrypt(plaintext)
-        
-        return {
-            "iv": base64.b64encode(iv).decode(),
-            "ephemeralKey": ephemeral_pub.hex(),
-            "ciphertext": base64.b64encode(ciphertext).decode()
-        }
-    
-    def _compute_event_id(self, event: dict) -> str:
-        """Compute the event id (simplified)."""
-        # Would compute sha256 of serialized event
-        data = json.dumps(event, separators=(',', ':'), ensure_ascii=False)
-        import hashlib
-        return hashlib.sha256(data.encode()).hexdigest()
-    
-    def _point_multiply(self, gx: int, gy: int, scalar: int) -> Tuple[int, int]:
-        """Multiply point by scalar."""
-        P = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
-        
-        def inv_mod(a: int) -> int:
-            return pow(a, -1, P)
-        
-        def point_add(x1, y1, x2, y2):
-            if x1 == 0 and y1 == 0:
-                return x2, y2
-            if x2 == 0 and y2 == 0:
-                return x1, y1
-            if x1 == x2:
-                if y1 == y2:
-                    s = ((3 * x1 * x1) * inv_mod(2 * y1)) % P
-                else:
-                    return 0, 0
-            else:
-                s = ((y2 - y1) * inv_mod(x2 - x1)) % P
-            x3 = (s * s - x1 - x2) % P
-            y3 = (s * (x1 - x3) - y1) % P
-            return x3, y3
-        
-        result_x, result_y = 0, 0
-        temp_x, temp_y = gx, gy
-        
-        for i in range(256):
-            if (scalar >> i) & 1:
-                if result_x == 0 and result_y == 0:
-                    result_x, result_y = temp_x, temp_y
-                else:
-                    result_x, result_y = point_add(result_x, result_y, temp_x, temp_y)
-            if temp_x != 0 or temp_y != 0:
-                temp_x, temp_y = point_add(temp_x, temp_y, temp_x, temp_y)
-        
-        return result_x, result_y
+        return asyncio.get_event_loop().run_until_complete(_create())
+
+
+async def create_gift_wrap_async(
+    sender_privkey: str,
+    recipient_pubkey: str,
+    content: str,
+    reply_to: Optional[str] = None
+) -> dict:
+    """
+    Convenience function to create a gift wrap event dict.
+    """
+    keys = Keys(SecretKey.parse(sender_privkey))
+    creator = GiftWrapCreator(keys)
+    return await creator.create_gift_wrap_async(content, recipient_pubkey, reply_to)
+
+
+def create_gift_wrap(
+    sender_privkey: str,
+    recipient_pubkey: str,
+    content: str,
+    reply_to: Optional[str] = None
+) -> dict:
+    """
+    Convenience function to create a gift wrap event dict (sync).
+    """
+    keys = Keys(SecretKey.parse(sender_privkey))
+    creator = GiftWrapCreator(keys)
+    return creator.create_gift_wrap(content, recipient_pubkey, reply_to)
 
 
 if __name__ == "__main__":
     print("NIP-17 Gift Wrap Handler")
     print("=" * 40)
     print("This module handles NIP-17 encrypted gift wraps")
-    print("for private messaging without exposing user identity.")
+    print("for private messaging using nostr-sdk")

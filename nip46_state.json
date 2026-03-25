@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "client_sk": "05f323322c3cb78d7a1e8f3cfff8e21befb6ff82d48cb995f298fca71f0251c0",
+  "client_pk": "3a0df8aa9fcda060a979e95de71310e20436d583861f29978ca3124a8e75c8a7",
+  "user_pubkey": "0945ec668afaa9ef39fec9856435a40c473c9b4f3ae5c80a51a1e934457a101c",
+  "remote_pubkey": "0945ec668afaa9ef39fec9856435a40c473c9b4f3ae5c80a51a1e934457a101c",
+  "relays": [
+    "wss://relay.primal.net/",
+    "wss://theforest.nostr1.com/",
+    "wss://nostr.oxtr.dev/"
+  ],
+  "permissions": [
+    "get_public_key",
+    "sign_event:1",
+    "sign_event:4"
+  ],
+  "connected_at": "2026-03-25T02:10:46.009491"
+}

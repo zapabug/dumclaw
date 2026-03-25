@@ -150,21 +150,21 @@ class NostrClient:
         try:
             sk_bytes = decode_nsec(nsec)
             sk = SecretKey.from_bytes(bytes(sk_bytes))
-            self.keys = Keys.from_sk(sk)
+            self.keys = Keys(sk)
             return str(self.keys.public_key())
         except Exception as e:
             raise NostrClientError(f"Failed to load keys: {e}")
     
     def load_keys_hex(self, sk_hex: str) -> str:
         """Load keys from hex private key."""
-        sk = SecretKey.from_hex(sk_hex)
-        self.keys = Keys.from_sk(sk)
+        sk = SecretKey.parse(sk_hex)
+        self.keys = Keys(sk)
         return str(self.keys.public_key())
     
     def get_npub(self) -> str:
-        """Get bot's public key (npub)."""
+        """Get bot's public key as hex."""
         if self.keys:
-            return str(self.keys.public_key())
+            return self.keys.public_key().to_hex()
         return ""
     
     def get_pubkey_hex(self) -> str:
@@ -208,7 +208,7 @@ class NostrClient:
         
         # Load the keys into our keys object for consistency
         sk_hex = self.nip46_signer._keys.secret_key().to_hex()
-        self.keys = Keys.from_sk(SecretKey.parse(sk_hex))
+        self.keys = Keys(SecretKey.parse(sk_hex))
         
         print(f"{BOLD}[NIP-46]{RESET} ✓ Connected! Bot npub: {self.npub}")
         
@@ -289,36 +289,83 @@ class NostrClient:
         self,
         recipient_npub: str,
         content: str,
-        sender_seal_key: str = None
-    ):
+        reply_to: str = None
+    ) -> dict:
         """
         Create a NIP-17 gift wrap for anonymous messaging.
         
+        Signs rumor and seal via NIP-46 bunker if in NIP-46 mode.
+        The gift wrap uses an ephemeral key for anonymity.
+        
         Args:
-            recipient_npub: Recipient's npub
+            recipient_npub: Recipient's npub or hex pubkey
             content: Message content
-            sender_seal_key: Optional sender seal key (for replies)
+            reply_to: Optional event ID to reply to
+            
+        Returns:
+            Gift wrap event dict ready for publishing
         """
         if not self.is_ready():
             raise NostrClientError("Client not initialized")
         
-        from nostr_sdk import gift_wrap_from_seal, SecretKey
+        recipient_hex = recipient_npub
+        if recipient_npub.startswith("npub1"):
+            recipient_hex = self._npub_to_hex(recipient_npub)
         
-        recipient_hex = self._npub_to_hex(recipient_npub)
+        # Use GiftWrapCreator with NIP-46 signer if available
+        from dumclaw.network.giftwrap import GiftWrapCreator
         
-        if sender_seal_key:
-            seal_sk = SecretKey.from_hex(sender_seal_key)
-        else:
-            seal_sk = SecretKey.generate()
-        
-        gift_wrap = gift_wrap_from_seal(
-            seal_sk,
-            self.keys.public_key(),
-            PublicKey.parse(recipient_hex),
-            content
+        creator = GiftWrapCreator(
+            keys=self.keys,
+            nip46_signer=self.nip46_signer if self.signing_mode == SigningMode.NIP46 else None
         )
         
-        return gift_wrap
+        return await creator.create_gift_wrap_async(content, recipient_hex, reply_to)
+    
+    async def publish_gift_wrap(
+        self,
+        gift_wrap: dict,
+        relay_url: str = None
+    ) -> bool:
+        """
+        Publish a gift wrap event to relay(s).
+        
+        Args:
+            gift_wrap: Gift wrap event dict
+            relay_url: Single relay URL, or comma-separated list,
+                       or None for all DEFAULT_RELAYS
+                       
+        Returns:
+            True if at least one relay acknowledged
+        """
+        import websockets
+        
+        if relay_url:
+            relays = [r.strip() for r in relay_url.split(",")]
+        else:
+            relays = DEFAULT_RELAYS
+        
+        success_count = 0
+        
+        for relay in relays:
+            try:
+                async with websockets.connect(relay) as ws:
+                    await ws.send(json.dumps(["EVENT", gift_wrap]))
+                    
+                    response = await asyncio.wait_for(ws.recv(), timeout=10.0)
+                    
+                    if "OK" in response and "true" in response.lower():
+                        success_count += 1
+                        print(f"{BOLD}[GiftWrap]{RESET} Published to {relay}")
+                    else:
+                        print(f"{BOLD}[GiftWrap]{RESET} Failed on {relay}")
+                        
+            except asyncio.TimeoutError:
+                print(f"{BOLD}[GiftWrap]{RESET} Timeout: {relay}")
+            except Exception as e:
+                print(f"{BOLD}[GiftWrap]{RESET} Error on {relay}: {e}")
+        
+        return success_count > 0
     
     async def _sign(self, unsigned) -> str:
         """
@@ -491,11 +538,10 @@ class NostrClient:
     
     def _npub_to_hex(self, npub: str) -> str:
         """Convert npub to hex pubkey."""
-        from dumclaw.network.keys import decode_npub
+        from dumclaw.network.keys import npub_to_hex as _npub_to_hex
         
         if npub.startswith("npub1"):
-            x, _ = decode_npub(npub)
-            return x.to_bytes(32, 'big').hex()
+            return _npub_to_hex(npub)
         elif len(npub) == 64:
             return npub
         else:

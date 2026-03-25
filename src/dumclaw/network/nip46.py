@@ -130,16 +130,140 @@ class Nip46Signer:
         uri = f"nostrconnect://{client_pk}?{relay_params}&secret=connect&name={name}&perms={perms}"
         return uri
     
-    async def connect_uri(self, uri: str) -> str:
+    def generate_qr(self, uri: str = None) -> str:
         """
-        Connect using a nostrconnect:// URI from user.
+        Generate ASCII QR code for terminal display.
         
         Args:
-            uri: The nostrconnect:// URI pasted from Amber
+            uri: URI to encode, or generates new connection URI if None
+            
+        Returns:
+            Path to QR code PNG file
+        """
+        import qrcode
+        import tempfile
+        
+        if uri is None:
+            uri = self.generate_connection_uri()
+        
+        # Generate QR code
+        qr = qrcode.QRCode(
+            version=1,
+            error_correction=qrcode.constants.ERROR_CORRECT_L,
+            box_size=10,
+            border=4,
+        )
+        qr.add_data(uri)
+        qr.make(fit=True)
+        
+        # Create image
+        img = qr.make_image(fill_color="black", back_color="white")
+        
+        # Save to temp file
+        temp = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+        img.save(temp.name)
+        
+        return temp.name
+    
+    def print_qr(self, uri: str = None):
+        """
+        Print ASCII QR code to terminal.
+        
+        Args:
+            uri: URI to encode, or generates new connection URI if None
+        """
+        try:
+            import qrcode
+        except ImportError:
+            print("Install qrcode: pip install qrcode[pil]")
+            return
+        
+        if uri is None:
+            uri = self.generate_connection_uri()
+        
+        qr = qrcode.QRCode(
+            version=1,
+            error_correction=qrcode.constants.ERROR_CORRECT_L,
+            box_size=4,
+            border=2,
+        )
+        qr.add_data(uri)
+        qr.make(fit=True)
+        
+        # Print ASCII
+        print("\n" + "=" * 50)
+        print("  SCAN THIS QR CODE WITH AMBER")
+        print("=" * 50 + "\n")
+        
+        for row in qr.modules:
+            line = ""
+            for cell in row:
+                line += "██" if cell else "  "
+            print(line)
+        
+        print("\n" + "-" * 50)
+        print("  OR COPY THIS URI:")
+        print("-" * 50)
+        print(uri)
+        print("-" * 50 + "\n")
+    
+    async def connect_uri(self, uri: str) -> str:
+        """
+        Connect using a bunker:// or nostrconnect:// URI.
+        
+        Args:
+            uri: The URI pasted from Amber
             
         Returns:
             User's public key
         """
+        if uri.startswith("bunker://"):
+            return await self._connect_bunker(uri)
+        elif uri.startswith("nostrconnect://"):
+            return await self._connect_nostrconnect(uri)
+        else:
+            raise ValueError(f"Invalid URI scheme. Expected bunker:// or nostrconnect://")
+    
+    async def _connect_bunker(self, uri: str) -> str:
+        """Connect using a bunker:// URI."""
+        from urllib.parse import urlparse, parse_qs
+        
+        # Parse bunker URI
+        uri_clean = uri.replace("bunker://", "")
+        parts = uri_clean.split("?")
+        remote = parts[0]
+        
+        params = {}
+        if len(parts) > 1:
+            for pair in parts[1].split("&"):
+                if "=" in pair:
+                    key, value = pair.split("=", 1)
+                    if key == "relay":
+                        if "relays" not in params:
+                            params["relays"] = []
+                        params["relays"].append(value)
+                    else:
+                        params[key] = value
+        
+        # Generate client keys if not exists
+        if not self._keys:
+            self.generate_keys()
+        
+        # Update state
+        self.relays = params.get("relays", self.relays)
+        self._remote_pubkey = remote
+        secret = params.get("secret", "")
+        
+        # Connect
+        await self._connect(secret)
+        
+        # Get user pubkey
+        self._user_pubkey = await self.get_public_key()
+        
+        return self._user_pubkey
+    
+    async def _connect_nostrconnect(self, uri: str) -> str:
+        """Connect using a nostrconnect:// URI."""
         # Parse URI
         parsed = self._parse_uri(uri)
         
@@ -212,6 +336,7 @@ class Nip46Signer:
         Wait for user to approve connection in Amber.
         
         Call after displaying URI from generate_connection_uri().
+        For nostrconnect:// URIs, the bunker pubkey is discovered from the response.
         """
         if not self._keys:
             self.generate_keys()
@@ -249,31 +374,40 @@ class Nip46Signer:
         raise TimeoutError("Connection timeout - did you approve in Amber?")
     
     async def _listen_for_ack(self, relay: str, client_pk: str, timeout: int) -> bool:
-        """Listen for ack on a single relay."""
+        """Listen for ack on a single relay. Discovers bunker pubkey from response."""
         import websockets
         
         sk = self._keys.secret_key()
-        p_tag = Tag.public_key(PublicKey.parse(self._remote_pubkey))
+        
+        # For nostrconnect://, we don't know the bunker's pubkey yet
+        # Subscribe for responses and discover bunker's pubkey from the response
+        since_time = int(time.time())
         
         try:
-            async with websockets.connect(relay) as ws:
-                # Subscribe
+            async with websockets.connect(relay, ping_interval=None) as ws:
+                # Subscribe for responses
                 await ws.send(json.dumps([
-                    "REQ", "ack",
-                    {"kinds": [24133], "#p": [client_pk]}
+                    "REQ", f"ack_{int(time.time())}",
+                    {"kinds": [24133], "#p": [client_pk], "since": since_time}
                 ]))
+                await asyncio.sleep(0.3)
                 
-                # Send connect
+                # Send connect request WITHOUT p-tag (bunker pubkey unknown)
                 req_id = f"con_{int(time.time()*1000)}"
                 request = {"id": req_id, "method": "connect", "params": [
-                    self._remote_pubkey, "connect", ",".join(self.permissions)
+                    "",  # No remote pubkey for nostrconnect
+                    "connect",
+                    ",".join(self.permissions)
                 ]}
                 
-                encrypted = nip44_encrypt(sk, PublicKey.parse(self._remote_pubkey), json.dumps(request), Nip44Version.V2)
-                builder = EventBuilder(Kind(24133), encrypted).tags([p_tag])
-                signed = builder.build(self._keys.public_key()).sign_with_keys(self._keys)
+                encrypted = nip44_encrypt(sk, PublicKey.parse(client_pk), json.dumps(request), Nip44Version.V2)
                 
-                await ws.send(json.dumps(["EVENT", json.loads(signed.as_json())]))
+                # No p-tag - send as kind:24133 without recipient tag
+                builder = EventBuilder(Kind(24133), encrypted)
+                signed = builder.build(self._keys.public_key()).sign_with_keys(self._keys)
+                event = json.loads(signed.as_json())
+                
+                await ws.send(json.dumps(["EVENT", event]))
                 
                 # Wait for ack
                 start = time.time()
@@ -283,18 +417,32 @@ class Nip46Signer:
                         data = json.loads(msg)
                         
                         if data[0] == "EVENT":
-                            decrypted = nip44_decrypt(sk, PublicKey.parse(data[2]["pubkey"]), data[2]["content"])
-                            response = json.loads(decrypted)
+                            # Response from bunker - extract pubkey
+                            bunker_pk = data[2]["pubkey"]
                             
-                            if response.get("result") == "ack":
-                                return True
-                            elif response.get("error"):
-                                print(f"Relay {relay} error: {response.get('error')}")
-                                return False
+                            # Store discovered bunker pubkey
+                            self._remote_pubkey = bunker_pk
+                            
+                            # Try to decrypt
+                            try:
+                                decrypted = nip44_decrypt(sk, PublicKey.parse(bunker_pk), data[2]["content"])
+                                response = json.loads(decrypted)
                                 
+                                if response.get("result") == "ack":
+                                    return True
+                                elif response.get("error"):
+                                    print(f"Relay {relay} error: {response.get('error')}")
+                                    return False
+                            except Exception:
+                                pass
+                        elif data[0] == "EOSE":
+                            pass
+                            
                     except asyncio.TimeoutError:
                         continue
-                        
+                    except Exception:
+                        continue
+                            
         except Exception as e:
             print(f"Relay {relay} failed: {e}")
         

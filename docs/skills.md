@@ -213,3 +213,9 @@ dumclaw skills publish my-skill --version 1.1.0
 3. **Caching**: Cache results for repeated queries
 4. **Timeout**: Set reasonable timeouts (default 30s)
 5. **Privacy**: Never log or expose user data
+
+## Optional Skills
+
+| Skill | Description | Category |
+|-------|-------------|----------|
+| [piggybank](./skills/piggybank.md) | NIP-47 wallet provider, Lightning payments | payments |
