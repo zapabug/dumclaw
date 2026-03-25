@@ -2,7 +2,7 @@
 
 > **Version:** 2.1  
 > **Last Updated:** 2026-03-25  
-> **Status:** ✅ NIP-46 REMOTE SIGNING COMPLETE
+> **Status:** ✅ LLM INTEGRATION COMPLETE
 
 ## Nostr Implementation (v2.1)
 
@@ -11,13 +11,14 @@
 - **NIP-44** encryption for DMs (NIP-04 deprecated)
 - **Multi-relay** publishing for redundancy
 - **NIP-46** remote signer support (user-controlled signing)
+- **LLM integration** for message processing
 
 ### Files Updated
 - `src/dumclaw/network/nip46.py` - NEW: NIP-46 remote signer client
 - `src/dumclaw/network/nostr_client.py` - Integrated Nip46Signer for NIP-46 mode
-- `src/dumclaw/network/keys.py` - Deprecated manual signing, kept utilities
+- `src/dumclaw/network/keys.py` - Fixed nostr-sdk API compatibility
 - `src/dumclaw/config/__init__.py` - Added signing mode config
-- `src/dumclaw/runtime/agent.py` - Integrated NostrClient
+- `src/dumclaw/runtime/agent.py` - Integrated NostrClient + LLM
 - `src/dumclaw/main.py` - Added `signer` CLI commands
 
 ### NIP-46 Implementation Notes
@@ -27,14 +28,14 @@
 - Persistent connection state with save/load
 - CLI commands: `dumclaw signer connect`, `signer status`, `signer reset`
 
+### LLM Integration
+- Ollama client integration for local inference
+- DM handling with LLM response generation
+- Conversation history maintained in session
+- System prompt for Dumclaw persona
+
 ### Key Discovery (Snippet 001)
 See `snippets/001_nip46_sign_event_params.md` for detailed NIP-46 implementation guide.
-Common pitfalls documented include params format, subscription timing, and nostr-sdk API quirks.
-
-### Test Results
-```
-11/11 tests passed - ALL TESTS PASSED
-```
 
 ---
 

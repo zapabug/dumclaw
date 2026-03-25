@@ -128,6 +128,10 @@ def main():
     elif cmd == "signer":
         from dumclaw.network.nip46 import Nip46Signer
         import asyncio
+        from dumclaw.config import Config
+        
+        config = Config.load()
+        save_file = args.save or config.get("signing.nip46_state", "nip46_state.json")
         
         if args.signer_action == "connect":
             uri = args.uri
@@ -145,28 +149,37 @@ def main():
                 else:
                     await signer.connect_uri(uri)
                 
-                signer.save(args.save)
+                signer.save(save_file)
+                
+                # Update config
+                config.set("signing.mode", "nip46")
+                config.set("signing.nip46_state", save_file)
+                config.set("agent.npub", signer.user_pubkey)
+                config.save()
+                
                 print(f"\n✓ Connected!")
                 print(f"  User pubkey: {signer.user_pubkey}")
-                print(f"  State saved to: {args.save}")
+                print(f"  State saved to: {save_file}")
+                print(f"\n  Config updated:")
+                print(f"    signing.mode = nip46")
+                print(f"    agent.npub = {signer.user_pubkey[:20]}...")
                 return signer
             
             signer = asyncio.run(do_connect())
             
         elif args.signer_action == "status":
-            save_file = "nip46_state.json"
             from pathlib import Path
             if Path(save_file).exists():
                 signer = Nip46Signer.load(save_file)
                 print(f"✓ Remote signer connected")
-                print(f"  User pubkey: {signer.user_pubkey[:20]}...")
-                print(f"  Relays: {', '.join(signer.relays[:2])}...")
+                print(f"  User pubkey: {signer.user_pubkey}")
+                print(f"  Client PK: {signer.client_pubkey[:20]}...")
+                print(f"  Relays: {', '.join(signer.relays)}")
             else:
                 print(f"✗ No saved connection found ({save_file})")
                 print("  Run 'dumclaw signer connect' to set up")
         
         elif args.signer_action == "reset":
-            save_file = args.save or "nip46_state.json"
             from pathlib import Path
             if Path(save_file).exists():
                 Path(save_file).unlink()
