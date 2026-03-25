@@ -53,10 +53,13 @@ from .tier import (
     ModelDetector,
     ModelInfo,
     DetectionResult,
+    TierConfig,
     detect_models,
-    TIER_DUMCLAW,
-    TIER_DUMBCLAW,
-    TIER_DUMBCLAW_PRO,
+    get_tier_for_model,
+    TIER_MINIMAL,
+    TIER_AGENT,
+    TIER_PRO,
+    TIER_CONFIGS,
 )
 
 __all__ = [
@@ -105,8 +108,11 @@ __all__ = [
     "ModelDetector",
     "ModelInfo",
     "DetectionResult",
+    "TierConfig",
     "detect_models",
-    "TIER_DUMCLAW",
-    "TIER_DUMBCLAW",
-    "TIER_DUMBCLAW_PRO",
+    "get_tier_for_model",
+    "TIER_MINIMAL",
+    "TIER_AGENT",
+    "TIER_PRO",
+    "TIER_CONFIGS",
 ]

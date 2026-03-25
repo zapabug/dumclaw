@@ -1,0 +1,56 @@
+{
+  "version": "2.0",
+  "name": "weather",
+  "version": "1.0.0",
+  "description": "Get current weather and forecasts",
+  "triggers": ["weather", "forecast", "temperature", "rain"],
+  "execution": "direct_execute",
+  "tier": "minimal",
+  "min_model": "500m",
+  "source": "local",
+  "author": {
+    "name": "Dumclaw",
+    "npub": ""
+  },
+  "category": "utility",
+  "actions": [
+    {
+      "name": "current",
+      "description": "Get current weather",
+      "parameters": [
+        {
+          "name": "location",
+          "type": "string",
+          "description": "City or location",
+          "required": false
+        }
+      ],
+      "returns": "string"
+    },
+    {
+      "name": "forecast",
+      "description": "Get weather forecast",
+      "parameters": [
+        {
+          "name": "location",
+          "type": "string",
+          "description": "City or location",
+          "required": true
+        },
+        {
+          "name": "days",
+          "type": "integer",
+          "description": "Number of days",
+          "required": false,
+          "default": 3
+        }
+      ],
+      "returns": "string"
+    }
+  ],
+  "examples": [
+    "weather in lisbon",
+    "forecast for tokyo",
+    "whats the temperature"
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "dm": {
+    "skill_name": "dm",
+    "enabled": true,
+    "setup_complete": true,
+    "requirements": [],
+    "permissions": [
+      {
+        "type": "contacts",
+        "granted": true,
+        "granted_at": "2026-03-25T13:41:09.368038",
+        "scope": "full"
+      }
+    ],
+    "data": {
+      "admin_npub": "npub1test123xyz"
+    },
+    "last_used": "",
+    "use_count": 0
+  },
+  "contacts": {
+    "skill_name": "contacts",
+    "enabled": true,
+    "setup_complete": true,
+    "requirements": [],
+    "permissions": [
+      {
+        "type": "nostr",
+        "granted": true,
+        "granted_at": "2026-03-25T13:41:09.368209",
+        "scope": "full"
+      }
+    ],
+    "data": {
+      "admin_npub": "npub1test123xyz"
+    },
+    "last_used": "",
+    "use_count": 0
+  }
+}

@@ -28,10 +28,46 @@ class SkillCategory(Enum):
     UTILITY = "utility"
 
 class TierRequirement(Enum):
-    DUMCLAW = "dumclaw"
-    DUMBCLAW = "dumbclaw"
-    DUMBCLAW_PRO = "dumbclaw_pro"
+    """Dumclaw tier requirements for skills."""
+    MINIMAL = "minimal"      # 500M-1B models
+    AGENT = "agent"          # 9B-20B models
+    PRO = "pro"             # Any model + cloud
+    ANY = "any"             # Works on all tiers
+
+    @property
+    def max_skills(self) -> int:
+        """Maximum number of skills for this tier."""
+        return {
+            "minimal": 6,
+            "agent": 5,
+            "pro": float("inf"),
+            "any": 6,
+        }.get(self.value, 6)
+
+
+class ExecutionMode(Enum):
+    """How the skill uses the LLM."""
+    DIRECT_EXECUTE = "direct_execute"  # Skill does the work, LLM just formats
+    LLM_ONLY = "llm_only"            # LLM handles everything
+    HYBRID = "hybrid"                 # LLM + skill collaboration
+
+
+class ModelSize(Enum):
+    """Required model size for the skill."""
+    TINY_500M = "500m"
+    SMALL_1B = "1b"
+    MEDIUM_3B = "3b"
+    MEDIUM_9B = "9b"
+    LARGE_20B = "20b"
     ANY = "any"
+
+
+class SkillSource(Enum):
+    """Where the skill came from."""
+    LOCAL = "local"
+    CLAWHUB = "clawhub"
+    CVMI = "cvmi"
+    OTHER = "other"
 
 @dataclass
 class Parameter:
@@ -84,14 +120,22 @@ class SkillManifest:
     """
     Enhanced CVMI-compatible skill manifest (v2.0).
     
+    Key changes for Dumclaw v2.2:
+    - Skill name = user trigger phrase (post, dm, weather, etc.)
+    - Triggers field for intent + expression matching
+    - Execution mode (direct_execute for minimal tier)
+    - Tier-based skill loading
+    - Source tracking (clawhub, cvmi, local)
+    
     Full schema reference:
-    - name: Unique skill identifier (kebab-case)
+    - name: Unique skill identifier (MUST be user trigger phrase)
     - version: Semantic version (x.y.z)
     - description: Short description (<200 chars)
-    - long_description: Detailed description (optional)
-    - author: Author info (npub or name)
-    - category: Skill category
-    - tier: Required tier (dumclaw/dumbclaw/dumbclaw_pro/any)
+    - triggers: List of trigger phrases for matching
+    - execution: Execution mode (direct_execute/llm_only/hybrid)
+    - tier: Required tier (minimal/agent/pro/any)
+    - min_model: Minimum model size required
+    - source: Where skill came from (clawhub/cvmi/local)
     - actions: Available actions with parameters
     - dependencies: Required dependencies
     - resources: Bundled resources
@@ -112,8 +156,12 @@ class SkillManifest:
     repository: str = ""
     
     category: str = "general"
+    source: str = "local"
+    
+    triggers: List[str] = field(default_factory=list)
+    execution: str = "direct_execute"
     tier: str = "any"
-    min_model_size: Optional[str] = None
+    min_model: str = "any"
     
     entrypoint: str = "execute.py"
     language: str = "python"
@@ -161,6 +209,18 @@ class SkillManifest:
         if self.tier not in [t.value for t in TierRequirement]:
             errors.append(f"invalid tier: {self.tier}")
         
+        if self.execution not in [e.value for e in ExecutionMode]:
+            errors.append(f"invalid execution mode: {self.execution}")
+        
+        if self.min_model != "any" and self.min_model not in [m.value for m in ModelSize]:
+            errors.append(f"invalid min_model: {self.min_model}")
+        
+        if self.source not in [s.value for s in SkillSource]:
+            errors.append(f"invalid source: {self.source}")
+        
+        if not self.triggers:
+            errors.append("triggers are recommended for intent matching")
+        
         return errors
     
     def is_valid(self) -> bool:
@@ -182,8 +242,11 @@ class SkillManifest:
             "homepage": self.homepage,
             "repository": self.repository,
             "category": self.category,
+            "source": self.source,
+            "triggers": self.triggers,
+            "execution": self.execution,
             "tier": self.tier,
-            "min_model_size": self.min_model_size,
+            "min_model": self.min_model,
             "entrypoint": self.entrypoint,
             "language": self.language,
             "actions": [a.to_dict() for a in self.actions],
@@ -239,8 +302,11 @@ class SkillManifest:
             homepage=data.get("homepage", ""),
             repository=data.get("repository", ""),
             category=data.get("category", "general"),
+            source=data.get("source", "local"),
+            triggers=data.get("triggers", []),
+            execution=data.get("execution", "direct_execute"),
             tier=data.get("tier", "any"),
-            min_model_size=data.get("min_model_size"),
+            min_model=data.get("min_model", "any"),
             entrypoint=data.get("entrypoint", "execute.py"),
             language=data.get("language", "python"),
             actions=actions,

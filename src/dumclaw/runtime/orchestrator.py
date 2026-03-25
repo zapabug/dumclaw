@@ -11,7 +11,7 @@ from enum import Enum
 from datetime import datetime
 
 from dumclaw.llm import OllamaClient, GenerationRequest
-from dumclaw.runtime.tier import ModelDetector, TIER_DUMCLAW
+from dumclaw.runtime.tier import ModelDetector, TIER_MINIMAL
 
 @dataclass
 class TaskStep:
@@ -408,9 +408,9 @@ def create_orchestrator(tier_override: Optional[str] = None) -> Orchestrator:
     elif detection.inference_model:
         tier = detection.inference_model.tier
     else:
-        tier = TIER_DUMCLAW
+        tier = TIER_MINIMAL
     
-    if tier == TIER_DUMCLAW:
+    if tier == TIER_MINIMAL:
         return Orchestrator()
     
     return Orchestrator(config=OrchestratorConfig(max_steps=20))
