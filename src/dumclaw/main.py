@@ -60,6 +60,22 @@ def main():
     web_parser.add_argument("--port", type=int, default=8080, help="Web port")
     web_parser.add_argument("--host", default="localhost", help="Web host")
     
+    # signer command (NIP-46 remote signer)
+    signer_parser = subparsers.add_parser("signer", help="NIP-46 remote signer management")
+    signer_subparsers = signer_parser.add_subparsers(dest="signer_action", help="Signer actions")
+    
+    # signer connect
+    signer_connect = signer_subparsers.add_parser("connect", help="Connect to a remote signer (bunker)")
+    signer_connect.add_argument("--uri", "-u", help="Bunker URI (bunker://... or nostrconnect://...)")
+    signer_connect.add_argument("--save", "-s", default="nip46_state.json", help="Save connection state to file")
+    
+    # signer status
+    signer_subparsers.add_parser("status", help="Show signer connection status")
+    
+    # signer reset
+    signer_reset = signer_subparsers.add_parser("reset", help="Reset signer connection")
+    signer_reset.add_argument("--save", "-s", help="State file to remove (default: nip46_state.json)")
+    
     args = parser.parse_args()
     
     cmd = args.subcommand
@@ -109,6 +125,54 @@ def main():
     elif cmd == "web":
         from dumclaw.ui.web import start_web
         start_web(host=args.host, port=args.port)
+    elif cmd == "signer":
+        from dumclaw.network.nip46 import Nip46Signer
+        import asyncio
+        
+        if args.signer_action == "connect":
+            uri = args.uri
+            if not uri:
+                print("Paste your bunker URI (bunker://... or nostrconnect://...):")
+                uri = input().strip()
+            
+            async def do_connect():
+                signer = Nip46Signer()
+                print("Connecting to remote signer...")
+                print("Watch your wallet for approval prompt...")
+                
+                if uri.startswith("bunker://"):
+                    await signer.connect_uri(uri)
+                else:
+                    await signer.connect_uri(uri)
+                
+                signer.save(args.save)
+                print(f"\n✓ Connected!")
+                print(f"  User pubkey: {signer.user_pubkey}")
+                print(f"  State saved to: {args.save}")
+                return signer
+            
+            signer = asyncio.run(do_connect())
+            
+        elif args.signer_action == "status":
+            save_file = "nip46_state.json"
+            from pathlib import Path
+            if Path(save_file).exists():
+                signer = Nip46Signer.load(save_file)
+                print(f"✓ Remote signer connected")
+                print(f"  User pubkey: {signer.user_pubkey[:20]}...")
+                print(f"  Relays: {', '.join(signer.relays[:2])}...")
+            else:
+                print(f"✗ No saved connection found ({save_file})")
+                print("  Run 'dumclaw signer connect' to set up")
+        
+        elif args.signer_action == "reset":
+            save_file = args.save or "nip46_state.json"
+            from pathlib import Path
+            if Path(save_file).exists():
+                Path(save_file).unlink()
+                print(f"✓ Connection state removed: {save_file}")
+            else:
+                print(f"No connection state found: {save_file}")
     elif cmd == "shell":
         from dumclaw.ui.shell import start_shell
         start_shell()
@@ -124,6 +188,7 @@ def main():
         print("  config     Manage configuration")
         print("  skills     Manage skills")
         print("  memory     Memory management")
+        print("  signer     NIP-46 remote signer management")
         print("  web        Start web interface")
         print("  shell      Start interactive shell")
         print()

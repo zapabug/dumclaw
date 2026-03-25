@@ -1,8 +1,8 @@
 # Dumclaw v2 - Implementation Plan
 
 > **Version:** 2.1  
-> **Last Updated:** 2026-03-24  
-> **Status:** ✅ NOSTR-SDK INTEGRATION COMPLETE
+> **Last Updated:** 2026-03-25  
+> **Status:** ✅ NIP-46 REMOTE SIGNING COMPLETE
 
 ## Nostr Implementation (v2.1)
 
@@ -13,10 +13,23 @@
 - **NIP-46** remote signer support (user-controlled signing)
 
 ### Files Updated
-- `src/dumclaw/network/nostr_client.py` - NEW: nostr-sdk wrapper
+- `src/dumclaw/network/nip46.py` - NEW: NIP-46 remote signer client
+- `src/dumclaw/network/nostr_client.py` - Integrated Nip46Signer for NIP-46 mode
 - `src/dumclaw/network/keys.py` - Deprecated manual signing, kept utilities
 - `src/dumclaw/config/__init__.py` - Added signing mode config
 - `src/dumclaw/runtime/agent.py` - Integrated NostrClient
+- `src/dumclaw/main.py` - Added `signer` CLI commands
+
+### NIP-46 Implementation Notes
+- **Critical bug fixed**: `sign_event` params must be JSON strings, not dicts
+- Supports both `bunker://` and `nostrconnect://` URI formats
+- Multi-relay support for redundancy
+- Persistent connection state with save/load
+- CLI commands: `dumclaw signer connect`, `signer status`, `signer reset`
+
+### Key Discovery (Snippet 001)
+See `snippets/001_nip46_sign_event_params.md` for detailed NIP-46 implementation guide.
+Common pitfalls documented include params format, subscription timing, and nostr-sdk API quirks.
 
 ### Test Results
 ```
