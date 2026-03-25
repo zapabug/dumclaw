@@ -23,9 +23,9 @@ DEFAULT_RELAY = "wss://relay.snort.social"
 STRFRY_DEFAULT_URL = "ws://127.0.0.1:7777"
 
 # Model tiers
-TIER_DUMCLAW = "dumclaw"      # <7B
-TIER_DUMBCLAW = "dumbclaw"    # 7B-13B
-TIER_DUMBCLAW_PRO = "dumbclaw_pro"  # Hybrid
+TIER_MINIMAL = "minimal"      # 500M-1B (direct execute)
+TIER_AGENT = "agent"          # 9B-20B (semi-auto)
+TIER_PRO = "pro"             # Any + cloud
 
 # Ollama defaults
 OLLAMA_URL = "http://localhost:11434"

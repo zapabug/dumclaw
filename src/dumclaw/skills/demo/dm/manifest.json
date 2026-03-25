@@ -1,0 +1,42 @@
+{
+  "version": "2.0",
+  "name": "dm",
+  "version": "1.0.0",
+  "description": "Send private messages to contacts via Nostr",
+  "triggers": ["dm", "message", "send to", "tell"],
+  "execution": "direct_execute",
+  "tier": "minimal",
+  "min_model": "500m",
+  "source": "local",
+  "author": {
+    "name": "Dumclaw",
+    "npub": ""
+  },
+  "category": "communication",
+  "actions": [
+    {
+      "name": "send",
+      "description": "Send a direct message",
+      "parameters": [
+        {
+          "name": "recipient",
+          "type": "string",
+          "description": "Recipient name or npub",
+          "required": true
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "description": "Message content",
+          "required": true
+        }
+      ],
+      "returns": "string"
+    }
+  ],
+  "examples": [
+    "dm alice hey whats up",
+    "send message to bob",
+    "tell charlie i said hi"
+  ]
+}

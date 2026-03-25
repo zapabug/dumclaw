@@ -60,4 +60,6 @@ build/
 *.swp
 *.swo
 
+#old context only
+dumclaw.v1/
 # Scripts
