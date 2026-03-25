@@ -116,6 +116,7 @@ class NostrClient:
         self.signing_mode = signing_mode
         self.relay_url = relay_url
         self.keys: Optional[Keys] = None
+        self.nip46_signer = None
         self.nip46_pending: Dict[str, asyncio.Future] = {}
         self._config = Config.load()
     
@@ -177,7 +178,7 @@ class NostrClient:
         if self.signing_mode == SigningMode.BOT_KEYS:
             return self.keys is not None
         elif self.signing_mode == SigningMode.NIP46:
-            return self.keys is not None and self.nip46_signer is not None
+            return self.nip46_signer is not None and self.nip46_signer.is_connected
         return False
     
     async def connect_bunker(self, bunker_uri: str) -> str:
@@ -185,37 +186,29 @@ class NostrClient:
         Connect to NIP-46 bunker (remote signer).
         
         Args:
-            bunker_uri: NIP-46 bunker URI (from wallet)
+            bunker_uri: NIP-46 bunker URI (bunker://... or nostrconnect://...)
             
         Returns:
             Bot's public key as assigned by bunker
         """
-        from datetime import timedelta
-        from nostr_sdk import NostrConnectUri, NostrConnect, RelayOptions
+        from dumclaw.network.nip46 import Nip46Signer
         
         print(f"{BOLD}[NIP-46]{RESET} Connecting to bunker...")
         print(f"{BOLD}[NIP-46]{RESET} → Please APPROVE connection in your wallet")
         
         # Parse bunker URI
-        uri = NostrConnectUri.parse(bunker_uri)
+        if bunker_uri.startswith("bunker://"):
+            self.nip46_signer = Nip46Signer()
+            self.npub = await self.nip46_signer.connect_uri(bunker_uri)
+        elif bunker_uri.startswith("nostrconnect://"):
+            self.nip46_signer = Nip46Signer()
+            self.npub = await self.nip46_signer.connect_uri(bunker_uri)
+        else:
+            raise NostrClientError(f"Invalid bunker URI: {bunker_uri}")
         
-        # Generate app keys (bot's identity)
-        self.keys = Keys.generate()
-        
-        # Create NostrConnect signer
-        opts = RelayOptions()
-        self.nip46_signer = NostrConnect(
-            uri,
-            self.keys,
-            timedelta(seconds=120),
-            opts
-        )
-        
-        # Get assigned public key from bunker
-        print(f"{BOLD}[NIP-46]{RESET} Waiting for connection approval...")
-        
-        pubkey = await self.nip46_signer.get_public_key()
-        self.npub = str(pubkey)
+        # Load the keys into our keys object for consistency
+        sk_hex = self.nip46_signer._keys.secret_key().to_hex()
+        self.keys = Keys.from_sk(SecretKey.parse(sk_hex))
         
         print(f"{BOLD}[NIP-46]{RESET} ✓ Connected! Bot npub: {self.npub}")
         
@@ -355,10 +348,20 @@ class NostrClient:
         print(f"{BOLD}[NIP-46]{RESET} → Please APPROVE signing in your wallet")
         
         try:
-            signed_event = await self.nip46_signer.sign_event(unsigned)
-            sig = signed_event.signature()
+            # Convert unsigned event to dict format
+            event_json = json.loads(unsigned.as_json())
+            event_data = {
+                "kind": event_json["kind"],
+                "content": event_json["content"],
+                "tags": event_json["tags"],
+                "created_at": event_json["created_at"]
+            }
+            
+            # Sign using our Nip46Signer
+            signed = await self.nip46_signer.sign_event(event_data)
+            
             print(f"{BOLD}[NIP-46]{RESET} ✓ Event signed!")
-            return sig
+            return signed["sig"]
         except Exception as e:
             raise NostrClientError(f"NIP-46 signing failed: {e}")
     
