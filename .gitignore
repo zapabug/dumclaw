@@ -10,6 +10,10 @@
 nsec*
 keys/
 
+# State files with sensitive data
+nip46_state.json
+*_state.json
+
 # Python
 __pycache__/
 *.pyc
