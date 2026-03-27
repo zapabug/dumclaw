@@ -35,6 +35,9 @@ DEFAULT_CONFIG = {
         "embedding_model": "nomic-embed-text",
         "tier": "dumclaw",
         "ollama_url": "http://localhost:11434",
+        "model_dum": "qwen2:1.5b",
+        "model_agent": "deepseek-coder-v2:16b",
+        "model_pro": "deepseek-coder-v2:16b",
     },
     "privacy": {
         "shield_enabled": True,
@@ -47,7 +50,7 @@ DEFAULT_CONFIG = {
         "schedule_mode": "auto",
     },
     "web": {
-        "host": "localhost",
+        "host": "0.0.0.0",
         "port": 8080,
         "enabled": True,
     },

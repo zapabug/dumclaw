@@ -149,6 +149,13 @@
 - [ ] Skill ratings via Nostr
 - [ ] Web of trust integration
 
+### Future: Dumclaw Terminal
+- [ ] IDE-like terminal interface for large local models
+- [ ] Direct interaction with models via terminal
+- [ ] Could integrate with VS Code, Neovim, etc.
+- [ ] Similar to Claude Code, Goose, etc.
+- [ ] Local-first, Nostr-connected CLI tool
+
 ---
 
 ## Completed ✅

@@ -1,0 +1,2724 @@
+"""
+Dumclaw v2 - Web UI
+Control Center with retro-futuristic design
+"""
+
+import asyncio
+import json
+import time
+import sqlite3
+from pathlib import Path
+from typing import Optional, List, Dict, Any
+from datetime import datetime
+from enum import Enum
+
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+import uvicorn
+
+
+class TierMode(Enum):
+    DUM = "dum"
+    AGENT = "agent"
+    PRO = "pro"
+
+
+TIER_COLORS = {
+    TierMode.DUM: "#2d5a27",      # Tree green
+    TierMode.AGENT: "#cc5500",     # Red orange
+    TierMode.PRO: "#8b0000",       # Red
+}
+
+
+class RelayStatus:
+    def __init__(self, url: str):
+        self.url = url
+        self.connected = False
+        self.last_check = None
+        self.latency_ms = None
+
+
+class CronJob:
+    def __init__(self, name: str, schedule: str, skill: str):
+        self.name = name
+        self.schedule = schedule
+        self.skill = skill
+        self.enabled = True
+        self.last_run = None
+        self.next_run = None
+        self.status = "idle"
+
+
+class StartupItem:
+    def __init__(self, name: str, status: str = "pending"):
+        self.name = name
+        self.status = status  # pending, running, done, error
+
+
+class DumclawWeb:
+    """Web UI server for Dumclaw Control Center."""
+    
+    def __init__(self, host: str = "localhost", port: int = 8080):
+        self.host = host
+        self.port = port
+        self.app = FastAPI(title="Dumclaw Control Center")
+        self.websockets: List[WebSocket] = []
+        self.tier = TierMode.DUM
+        self.agent = None
+        self.startup_sequence: List[StartupItem] = []
+        self.relays: Dict[str, RelayStatus] = {}
+        self.cron_jobs: List[CronJob] = []
+        self.conversation: List[Dict] = []
+        self._startup_complete = False
+        
+        self._setup_routes()
+        self._setup_default_relays()
+        self._setup_default_cron_jobs()
+        self._init_startup_sequence()
+    
+    def _init_startup_sequence(self):
+        """Initialize empty startup sequence (space launch only)."""
+        self.startup_sequence = []
+    
+    def add_startup_item(self, name: str, status: str = "done"):
+        """Add or update a startup item."""
+        for item in self.startup_sequence:
+            if item.name.lower() in name.lower() or name.lower() in item.name.lower():
+                item.status = status
+                self._broadcast_startup()
+                return
+        
+        self.startup_sequence.append(StartupItem(name, status))
+        self._broadcast_startup()
+    
+    def update_startup_item(self, name: str, status: str):
+        """Update an existing startup item status and auto-advance."""
+        for item in self.startup_sequence:
+            if name.lower() in item.name.lower():
+                item.status = status
+                # Auto-advance to next pending item
+                if status == "done":
+                    for next_item in self.startup_sequence:
+                        if next_item.status == "pending":
+                            next_item.status = "running"
+                            break
+                self._broadcast_startup()
+                return
+        # Add new item if not found
+        new_item = StartupItem(name, status)
+        self.startup_sequence.append(new_item)
+        self._broadcast_startup()
+    
+    def complete_startup(self):
+        """Mark startup as complete and update all items."""
+        for item in self.startup_sequence:
+            if item.status == "running":
+                item.status = "done"
+        self._startup_complete = True
+        self._broadcast_startup()
+    
+    def _broadcast_startup(self):
+        """Broadcast startup sequence to all WebSocket clients."""
+        items = [
+            {"name": item.name, "status": item.status}
+            for item in self.startup_sequence
+        ]
+        for ws in self.websockets:
+            try:
+                import asyncio
+                if asyncio.iscoroutinefunction(ws.send_json):
+                    asyncio.create_task(ws.send_json({"action": "startup", "items": items}))
+                else:
+                    ws.send_json({"action": "startup", "items": items})
+            except Exception:
+                pass
+    
+    async def _broadcast_startup_async(self):
+        """Async version for internal use."""
+        items = [
+            {"name": item.name, "status": item.status}
+            for item in self.startup_sequence
+        ]
+        for ws in self.websockets:
+            try:
+                await ws.send_json({"action": "startup", "items": items})
+            except Exception:
+                pass
+    
+    def get_startup_items(self) -> List[Dict]:
+        """Get current startup sequence."""
+        return [
+            {"name": item.name, "status": item.status}
+            for item in self.startup_sequence
+        ]
+    
+    def _setup_default_relays(self):
+        """Setup default relay list."""
+        default_relays = [
+            "wss://relay.snort.social",
+            "wss://nos.lol",
+            "wss://relay.damus.io",
+            "wss://relay.primal.net",
+        ]
+        for url in default_relays:
+            self.relays[url] = RelayStatus(url)
+    
+    def _setup_default_cron_jobs(self):
+        """Setup default cron jobs."""
+        self.cron_jobs = [
+            CronJob("Daily Check-in", "0 9 * * *", "status_check"),
+            CronJob("Memory Sync", "*/15 * * * *", "memory_sync"),
+        ]
+    
+    def _setup_routes(self):
+        """Setup FastAPI routes."""
+        
+        @self.app.get("/", response_class=HTMLResponse)
+        async def root():
+            return self._render_control_center()
+        
+        @self.app.get("/api/status")
+        async def get_status():
+            return self._get_status_json()
+        
+        @self.app.get("/api/relays")
+        async def get_relays():
+            return self._get_relays_json()
+        
+        @self.app.get("/api/cron-jobs")
+        async def get_cron_jobs():
+            return self._get_cron_jobs_json()
+        
+        @self.app.get("/api/startup")
+        async def get_startup():
+            return JSONResponse({"items": self.get_startup_items()})
+        
+        @self.app.get("/api/system-stats")
+        async def get_system_stats():
+            return self._get_system_stats_json()
+        
+        @self.app.get("/api/models")
+        async def get_models():
+            return self._get_models_json()
+        
+        @self.app.post("/api/models/switch")
+        async def switch_model(data: dict):
+            model = data.get("model")
+            if not model:
+                return {"success": False, "error": "No model specified"}
+            success = self._switch_model(model)
+            if success:
+                return {"success": True, "model": model}
+            return {"success": False, "error": "Failed to switch model"}
+        
+        @self.app.get("/api/conversation")
+        async def get_conversation():
+            return JSONResponse({"messages": list(reversed(self.conversation[-50:]))})
+        
+        @self.app.get("/api/memory/search")
+        async def search_memory(q: str = ""):
+            """Search memories by query."""
+            if not q:
+                return JSONResponse({"results": [], "query": q})
+            try:
+                from dumclaw.memory.encrypted_store import EncryptedMemoryStore
+                from dumclaw.memory.embedding import get_embedder
+                
+                store = EncryptedMemoryStore()
+                embedder = get_embedder()
+                
+                loop = asyncio.new_event_loop()
+                try:
+                    results = await store.search_memories(q, embedder=embedder, limit=5)
+                    memories = []
+                    for memory, score in results:
+                        if isinstance(memory, dict) and 'user' in memory:
+                            memories.append({
+                                "user": memory.get("user", ""),
+                                "assistant": memory.get("assistant", ""),
+                                "timestamp": memory.get("timestamp", ""),
+                                "score": round(score, 2)
+                            })
+                    return JSONResponse({"results": memories, "query": q})
+                finally:
+                    loop.close()
+            except Exception as e:
+                return JSONResponse({"results": [], "query": q, "error": str(e)})
+        
+        @self.app.post("/api/message")
+        async def send_message(data: dict):
+            message = data.get("message", "")
+            if message:
+                self.conversation.append({
+                    "role": "user",
+                    "content": message,
+                    "timestamp": datetime.now().isoformat()
+                })
+                response = await self._process_message(message)
+                return {"success": True, "response": response}
+            return {"success": False, "error": "Empty message"}
+        
+        @self.app.post("/api/tier")
+        async def set_tier(data: dict):
+            tier = data.get("tier", "dum")
+            try:
+                self.tier = TierMode(tier.lower())
+                return {"success": True, "tier": self.tier.value}
+            except ValueError:
+                return {"success": False, "error": "Invalid tier"}
+        
+        @self.app.websocket("/ws")
+        async def websocket_endpoint(websocket: WebSocket):
+            await websocket.accept()
+            self.websockets.append(websocket)
+            try:
+                while True:
+                    data = await websocket.receive_text()
+                    await self._handle_ws_message(websocket, data)
+            except WebSocketDisconnect:
+                self.websockets.remove(websocket)
+        
+        @self.app.get("/api/setup/qr")
+        async def get_setup_qr():
+            """Generate QR code data for bunker setup."""
+            from dumclaw.setup.flow import SetupFlow
+            
+            setup = SetupFlow()
+            qr_data = setup.generate_qr_data()
+            
+            return JSONResponse({
+                "uri": qr_data["uri"],
+                "client_pubkey": qr_data["client_pubkey"],
+                "relays": qr_data["relays"],
+            })
+        
+        @self.app.get("/api/setup/qr.png")
+        async def get_setup_qr_image():
+            """Get QR code as PNG image."""
+            from dumclaw.setup.flow import SetupFlow
+            
+            setup = SetupFlow()
+            qr_data = setup.generate_qr_data()
+            
+            try:
+                import qrcode
+                import io
+                import base64
+                
+                qr = qrcode.QRCode(
+                    version=1,
+                    error_correction=qrcode.constants.ERROR_CORRECT_L,
+                    box_size=10,
+                    border=4,
+                )
+                qr.add_data(qr_data["uri"])
+                qr.make(fit=True)
+                
+                img = qr.make_image(fill_color="black", back_color="white")
+                
+                buf = io.BytesIO()
+                img.save(buf, format='PNG')
+                buf.seek(0)
+                
+                from fastapi.responses import Response
+                return Response(content=buf.read(), media_type="image/png")
+                
+            except ImportError:
+                return JSONResponse({"error": "qrcode library not installed"}, status_code=500)
+        
+        @self.app.get("/api/setup/status")
+        async def get_setup_status():
+            """Check setup connection status."""
+            from dumclaw.setup.flow import SetupFlow
+            
+            setup = SetupFlow()
+            setup._load_state()
+            
+            if setup.state:
+                return JSONResponse({
+                    "status": setup.state.status,
+                    "bunker_pubkey": setup.state.bunker_pubkey,
+                    "client_pubkey": setup.state.client_pubkey,
+                })
+            return JSONResponse({"status": "pending"})
+        
+        @self.app.post("/api/setup/wait")
+        async def wait_for_bunker():
+            """Wait for bunker connection (long-poll)."""
+            from dumclaw.setup.flow import SetupFlow
+            
+            setup = SetupFlow()
+            setup._load_state()
+            
+            if not setup.state or not setup.keys:
+                return JSONResponse({"success": False, "error": "No setup in progress"})
+            
+            try:
+                bunker_pk = await setup.wait_for_connection(timeout=60)
+                return JSONResponse({
+                    "success": True, 
+                    "bunker_pubkey": bunker_pk,
+                    "status": "connected"
+                })
+            except TimeoutError:
+                return JSONResponse({"success": False, "error": "Timeout"})
+            except Exception as e:
+                return JSONResponse({"success": False, "error": str(e)})
+        
+        @self.app.post("/api/setup/complete")
+        async def complete_setup():
+            """Complete the setup by initializing encryption key in bunker."""
+            from dumclaw.setup.flow import SetupFlow
+            from dumclaw.network.nip46 import Nip46Signer
+            
+            setup = SetupFlow()
+            setup._load_state()
+            
+            if not setup.state or not setup.state.bunker_pubkey:
+                return JSONResponse({"success": False, "error": "Not connected to bunker"})
+            
+            # Create signer from setup state
+            signer = Nip46Signer()
+            signer._keys = setup.keys
+            signer._remote_pubkey = setup.state.bunker_pubkey
+            signer._connected = True
+            signer.relays = setup.state.relays
+            
+            # Generate and store encryption key
+            try:
+                await signer.set_encryption_key()
+                key = await signer.get_encryption_key()
+                
+                # Save the connection state
+                signer.save(str(setup.state_dir / "nip46_connection.json"))
+                
+                return JSONResponse({
+                    "success": True,
+                    "message": "Encryption key initialized in bunker"
+                })
+            except Exception as e:
+                return JSONResponse({"success": False, "error": str(e)})
+    
+    async def _handle_ws_message(self, ws: WebSocket, data: str):
+        """Handle WebSocket message."""
+        try:
+            msg = json.loads(data)
+            action = msg.get("action")
+            
+            if action == "ping":
+                await ws.send_json({"action": "pong", "time": time.time()})
+            elif action == "status":
+                await ws.send_json({"action": "status", "data": self._get_status_json()})
+                await ws.send_json({"action": "startup", "items": self.get_startup_items()})
+            elif action == "message":
+                response = await self._process_message(msg.get("content", ""))
+                await ws.send_json({"action": "message", "response": response})
+            elif action == "set_tier":
+                tier = msg.get("tier", "dum")
+                self.tier = TierMode(tier.lower())
+                await ws.send_json({"action": "tier_changed", "tier": self.tier.value})
+        except json.JSONDecodeError:
+            pass
+    
+    async def _process_message(self, message: str) -> Dict[str, Any]:
+        """Process a user message through the agent."""
+        if not self.agent:
+            return {
+                "content": "Dumclaw agent not connected.",
+                "type": "error"
+            }
+        
+        if not self.agent.llm_client:
+            return {
+                "content": "LLM client not initialized.",
+                "type": "error"
+            }
+        
+        try:
+            result = self.agent.llm_client.chat(
+                model=self.agent.config.get("llm.model", "granite4:1b"),
+                messages=[
+                    {"role": "system", "content": self._get_system_prompt()},
+                    {"role": "user", "content": message}
+                ]
+            )
+            
+            response = result.get("message", {}).get("content", "")
+            
+            self.conversation.append({
+                "role": "assistant",
+                "content": response,
+                "timestamp": datetime.now().isoformat()
+            })
+            
+            return {"content": response, "type": "response"}
+        except Exception as e:
+            return {"content": f"Error: {str(e)}", "type": "error"}
+    
+    def _get_system_prompt(self) -> str:
+        """Get system prompt based on tier."""
+        tier_prompts = {
+            TierMode.DUM: """You are Dumclaw in MINIMAL mode. 
+You are a local AI assistant that executes specific skills. 
+Be extremely concise - under 50 words per response.
+Focus on direct execution, not conversation.""",
+            TierMode.AGENT: """You are Dumclaw in AGENT mode.
+Semi-autonomous AI assistant with limited skills.
+You can chain up to 3 skills together.
+Be helpful but concise - under 100 words.""",
+            TierMode.PRO: """You are Dumclaw in PRO mode.
+Full-featured AI with cloud escalation available.
+Privacy shield is active. You may escalate to cloud for complex tasks.
+Balance privacy with capability.""",
+        }
+        return tier_prompts.get(self.tier, tier_prompts[TierMode.DUM])
+    
+    def _get_status_json(self) -> Dict[str, Any]:
+        """Get current status as JSON."""
+        return {
+            "name": self.agent.config.get("agent.name", "Dumclaw") if self.agent else "Dumclaw",
+            "tier": self.tier.value,
+            "tier_color": TIER_COLORS.get(self.tier, "#333"),
+            "model": self.agent.config.get("llm.model", "unknown") if self.agent else "unknown",
+            "npub": self._get_npub_short(),
+            "signing_mode": self.agent.config.get("signing.mode", "bot_keys") if self.agent else "unknown",
+            "uptime": self._get_uptime(),
+            "memory_entries": self._get_memory_count(),
+            "memory_encrypted": self._get_memory_encryption_status(),
+            "skills_active": len([j for j in self.cron_jobs if j.enabled]),
+        }
+    
+    def _get_system_stats_json(self) -> Dict[str, Any]:
+        """Get system stats as JSON."""
+        try:
+            import psutil
+            ram_percent = psutil.virtual_memory().percent
+            cpu_percent = psutil.cpu_percent(interval=0.1)
+        except ImportError:
+            ram_percent = 0
+            cpu_percent = 0
+        
+        # Check LLM status
+        llm_ready = getattr(self.agent, '_llm_ready', False) if self.agent else False
+        llm_model = self.agent.config.get("llm.model", "--") if self.agent else "--"
+        
+        return {
+            "ram": round(ram_percent, 1),
+            "cpu": round(cpu_percent, 1),
+            "time": datetime.now().strftime("%H:%M:%S"),
+            "llm_ready": llm_ready,
+            "llm_model": llm_model,
+        }
+    
+    def _get_models_json(self) -> Dict[str, Any]:
+        """Get available models from Ollama."""
+        try:
+            from dumclaw.llm.ollama import OllamaClient
+            client = OllamaClient()
+            models = client.list_models()
+            current_model = self.agent.config.get("llm.model", "") if self.agent else ""
+            
+            return {
+                "current": current_model,
+                "models": [m.get("name", "") for m in models if m.get("name")],
+            }
+        except Exception as e:
+            return {
+                "current": "",
+                "models": [],
+                "error": str(e),
+            }
+    
+    def _switch_model(self, model: str) -> bool:
+        """Switch the active model."""
+        try:
+            if self.agent and self.agent.config:
+                self.agent.config.set("llm.model", model)
+                self.agent.config.save()
+                if self.agent.llm_client:
+                    self.agent.llm_client = None  # Reset client
+                return True
+            return False
+        except Exception:
+            return False
+    
+    def _get_npub_short(self) -> str:
+        """Get shortened npub."""
+        if self.agent and self.agent.nostr_client:
+            npub = self.agent.nostr_client.get_npub()
+            if npub:
+                return f"{npub[:12]}...{npub[-4:]}"
+        return "Not set"
+    
+    def _get_uptime(self) -> str:
+        """Get uptime string."""
+        if not hasattr(self, "_start_time"):
+            self._start_time = time.time()
+        elapsed = int(time.time() - self._start_time)
+        hours, remainder = divmod(elapsed, 3600)
+        minutes, seconds = divmod(remainder, 60)
+        return f"{hours}h {minutes}m {seconds}s"
+    
+    def _get_memory_count(self) -> int:
+        """Get the number of memories stored."""
+        try:
+            from dumclaw.memory.encrypted_store import EncryptedMemoryStore
+            store = EncryptedMemoryStore()
+            conn = sqlite3.connect(str(store.memory_dir / "index.db"))
+            cursor = conn.cursor()
+            cursor.execute("SELECT COUNT(*) FROM memory_index")
+            count = cursor.fetchone()[0]
+            conn.close()
+            return count
+        except Exception:
+            return 0
+    
+    def _get_memory_encryption_status(self) -> str:
+        """Get memory encryption status."""
+        try:
+            from dumclaw.memory.encrypted_store import EncryptedMemoryStore
+            store = EncryptedMemoryStore()
+            if store._nip46_signer:
+                return "bunker"
+            elif store._key_loaded:
+                return "local"
+            else:
+                return "unlocked"
+        except Exception:
+            return "error"
+    
+    def _get_relays_json(self) -> List[Dict]:
+        """Get relays status as JSON."""
+        return [
+            {
+                "url": url,
+                "connected": status.connected,
+                "latency_ms": status.latency_ms,
+                "last_check": status.last_check.isoformat() if status.last_check else None,
+            }
+            for url, status in self.relays.items()
+        ]
+    
+    def _get_cron_jobs_json(self) -> List[Dict]:
+        """Get cron jobs as JSON."""
+        return [
+            {
+                "name": job.name,
+                "schedule": job.schedule,
+                "skill": job.skill,
+                "enabled": job.enabled,
+                "last_run": job.last_run.isoformat() if job.last_run else None,
+                "next_run": job.next_run.isoformat() if job.next_run else None,
+                "status": job.status,
+            }
+            for job in self.cron_jobs
+        ]
+    
+    def _render_control_center(self) -> str:
+        """Render the control center HTML."""
+        return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DUMCLAW CONTROL CENTER</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Orbitron:wght@400;500;700&display=swap');
+        
+        :root {{
+            --bg-dark: #0a0a0a;
+            --bg-panel: #111111;
+            --bg-panel-light: #1a1a1a;
+            --border: #2a2a2a;
+            --border-glow: #3a3a3a;
+            --text-primary: #e0e0e0;
+            --text-secondary: #888;
+            --text-dim: #555;
+            --green: #2d5a27;
+            --green-glow: #4a8a42;
+            --orange: #cc5500;
+            --orange-glow: #ff7722;
+            --red: #8b0000;
+            --red-glow: #cc2200;
+            --gold: #b8860b;
+            --purple: #6b3fa0;
+        }}
+        
+        * {{
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }}
+        
+        body {{
+            font-family: 'JetBrains Mono', monospace;
+            background: var(--bg-dark);
+            color: var(--text-primary);
+            min-height: 100vh;
+            overflow-x: hidden;
+        }}
+        
+        /* Scanline effect */
+        body::before {{
+            content: '';
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: repeating-linear-gradient(
+                0deg,
+                rgba(0, 0, 0, 0.1),
+                rgba(0, 0, 0, 0.1) 1px,
+                transparent 1px,
+                transparent 2px
+            );
+            pointer-events: none;
+            z-index: 9999;
+        }}
+        
+        /* Main Container */
+        .container {{
+            max-width: 1400px;
+            margin: 0 auto;
+            padding: 20px;
+        }}
+        
+        /* Header */
+        .header {{
+            text-align: center;
+            margin-bottom: 30px;
+            padding: 20px;
+            border: 1px solid var(--border);
+            background: linear-gradient(180deg, var(--bg-panel) 0%, var(--bg-dark) 100%);
+        }}
+        
+        .header h1 {{
+            font-family: 'Orbitron', sans-serif;
+            font-size: 2.5rem;
+            letter-spacing: 0.5em;
+            color: var(--text-primary);
+            text-shadow: 0 0 20px rgba(255,255,255,0.2);
+            margin-bottom: 10px;
+        }}
+        
+        .header .subtitle {{
+            font-size: 0.7rem;
+            color: var(--text-dim);
+            letter-spacing: 0.3em;
+        }}
+        
+        /* Ambient Lighting - Tier Colors */
+        :root {{
+            --ambient-dum: #A8E6A1;
+            --ambient-agent: #FFEC3B;
+            --ambient-pro: #C97A3A;
+        }}
+        
+        /* Ambient glow around all panels */
+        .main-grid .panel {{
+            transition: box-shadow 0.5s ease;
+        }}
+        
+        body.tier-dum .main-grid .panel {{
+            box-shadow: 0 0 8px rgba(168, 230, 161, 0.3), inset 0 0 8px rgba(168, 230, 161, 0.1);
+            border-color: rgba(168, 230, 161, 0.3);
+        }}
+        
+        body.tier-agent .main-grid .panel {{
+            box-shadow: 0 0 8px rgba(255, 236, 59, 0.3), inset 0 0 8px rgba(255, 236, 59, 0.1);
+            border-color: rgba(255, 236, 59, 0.3);
+        }}
+        
+        body.tier-pro .main-grid .panel {{
+            box-shadow: 0 0 8px rgba(201, 122, 58, 0.3), inset 0 0 8px rgba(201, 122, 58, 0.1);
+            border-color: rgba(201, 122, 58, 0.3);
+        }}
+        
+        /* Ambient top/bottom bars */
+        body::before,
+        body::after {{
+            content: '';
+            position: fixed;
+            left: 0;
+            right: 0;
+            height: 5px;
+            z-index: 1000;
+            transition: background 0.5s ease;
+        }}
+        
+        body.tier-dum::before {{
+            top: 0;
+            background: linear-gradient(90deg, transparent, var(--ambient-dum), transparent);
+        }}
+        
+        body.tier-dum::after {{
+            bottom: 0;
+            background: linear-gradient(90deg, transparent, var(--ambient-dum), transparent);
+        }}
+        
+        body.tier-agent::before {{
+            top: 0;
+            background: linear-gradient(90deg, transparent, var(--ambient-agent), transparent);
+        }}
+        
+        body.tier-agent::after {{
+            bottom: 0;
+            background: linear-gradient(90deg, transparent, var(--ambient-agent), transparent);
+        }}
+        
+        body.tier-pro::before {{
+            top: 0;
+            background: linear-gradient(90deg, transparent, var(--ambient-pro), transparent);
+        }}
+        
+        body.tier-pro::after {{
+            bottom: 0;
+            background: linear-gradient(90deg, transparent, var(--ambient-pro), transparent);
+        }}
+        
+        /* Tier Slider */
+        .tier-slider {{
+            grid-area: tier;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            gap: 0;
+            padding: 0;
+        }}
+        
+        .tier-option {{
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            padding: 15px;
+            cursor: pointer;
+            transition: all 0.2s;
+            border-bottom: 1px solid var(--border);
+            color: var(--text-dim);
+        }}
+        
+        .tier-option:last-child {{
+            border-bottom: none;
+        }}
+        
+        .tier-option:hover {{
+            background: var(--bg-panel-light);
+        }}
+        
+        .tier-option.active {{
+            background: var(--bg-panel-light);
+        }}
+        
+        .tier-option.active[data-tier="dum"] {{
+            color: var(--ambient-dum);
+        }}
+        
+        .tier-option.active[data-tier="agent"] {{
+            color: var(--ambient-agent);
+        }}
+        
+        .tier-option.active[data-tier="pro"] {{
+            color: var(--ambient-pro);
+        }}
+        
+        .tier-label {{
+            font-family: 'Orbitron', sans-serif;
+            font-size: 0.8rem;
+            letter-spacing: 0.2em;
+        }}
+        
+        .tier-indicator {{
+            font-size: 0.6rem;
+            opacity: 0;
+            transition: opacity 0.2s;
+        }}
+        
+        .tier-option.active .tier-indicator {{
+            opacity: 1;
+        }}
+        
+        /* Status Bar */
+        .status-bar {{
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 15px 20px;
+            background: var(--bg-panel);
+            border: 1px solid var(--border);
+            margin-bottom: 20px;
+            font-size: 0.8rem;
+        }}
+        
+        .status-item {{
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }}
+        
+        /* Startup Dot */
+        .startup-dot {{
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            display: inline-block;
+            margin-right: 8px;
+            vertical-align: middle;
+        }}
+        
+        .startup-dot.listening {{
+            background: var(--gold);
+            box-shadow: 0 0 10px var(--gold);
+            animation: pulse-dot 1.5s ease-in-out infinite;
+        }}
+        
+        .startup-dot.running {{
+            background: var(--gold);
+            box-shadow: 0 0 10px var(--gold);
+            animation: pulse-dot 1s ease-in-out infinite;
+        }}
+        
+        .startup-dot.done {{
+            background: var(--green);
+            box-shadow: 0 0 10px var(--green-glow);
+        }}
+        
+        .startup-dot.error {{
+            background: var(--red);
+            box-shadow: 0 0 10px var(--red-glow);
+        }}
+        
+        @keyframes pulse-dot {{
+            0%, 100% {{ opacity: 1; transform: scale(1); }}
+            50% {{ opacity: 0.6; transform: scale(0.9); }}
+        }}
+        
+        /* Main Grid */
+        .main-grid {{
+            display: grid;
+            grid-template-columns: 1fr 120px 1fr;
+            grid-template-rows: auto auto;
+            grid-template-areas:
+                "monitor tier relay"
+                "overview overview overview"
+                "conversation conversation cron";
+            gap: 20px;
+            margin-bottom: 20px;
+        }}
+        
+        /* Panels */
+        .panel {{
+            background: var(--bg-panel);
+            border: 1px solid var(--border);
+            padding: 20px;
+        }}
+        
+        .panel-header {{
+            font-family: 'Orbitron', sans-serif;
+            font-size: 0.9rem;
+            color: var(--text-secondary);
+            letter-spacing: 0.2em;
+            margin-bottom: 15px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }}
+        
+        .panel-header .icon {{
+            font-size: 1rem;
+        }}
+        
+        /* System Monitor */
+        .system-monitor {{
+            grid-area: monitor;
+            padding: 15px;
+        }}
+        
+        .monitor-graph {{
+            background: var(--bg-dark);
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            margin-bottom: 12px;
+            overflow: hidden;
+        }}
+        
+        .monitor-graph canvas {{
+            display: block;
+            width: 100%;
+            height: auto;
+        }}
+        
+        .monitor-legend {{
+            display: flex;
+            justify-content: space-between;
+            font-size: 0.7rem;
+            font-family: 'JetBrains Mono', monospace;
+        }}
+        
+        .legend-item {{
+            padding: 4px 8px;
+            border-radius: 3px;
+            background: var(--bg-panel-light);
+        }}
+        
+        .legend-item.ram {{
+            color: var(--green);
+        }}
+        
+        .legend-item.cpu {{
+            color: var(--orange);
+        }}
+        
+        .legend-item.llm {{
+            color: var(--text-dim);
+        }}
+        
+        .legend-item.llm.loading {{
+            color: var(--gold);
+            animation: pulse 1s ease-in-out infinite;
+        }}
+        
+        .legend-item.llm.ready {{
+            color: var(--green);
+        }}
+        
+        .legend-item.llm.error {{
+            color: var(--red);
+        }}
+        
+        .legend-item.time {{
+            color: var(--text-secondary);
+        }}
+        
+        /* Relay Status */
+        .relay-list {{
+            font-size: 0.75rem;
+        }}
+        
+        .relay-item {{
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 8px 0;
+            border-bottom: 1px solid var(--border);
+        }}
+        
+        .relay-item:last-child {{
+            border-bottom: none;
+        }}
+        
+        .relay-url {{
+            color: var(--text-secondary);
+            font-size: 0.7rem;
+        }}
+        
+        .relay-status {{
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }}
+        
+        .relay-indicator {{
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: var(--text-dim);
+        }}
+        
+        .relay-indicator.connected {{
+            background: var(--green);
+            box-shadow: 0 0 8px var(--green-glow);
+        }}
+        
+        /* System Overview */
+        .system-overview {{
+            grid-column: 1 / -1;
+        }}
+        
+        .overview-content {{
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 20px;
+        }}
+        
+        .overview-stat {{
+            text-align: center;
+            padding: 15px;
+            background: var(--bg-panel-light);
+            border: 1px solid var(--border);
+        }}
+        
+        .overview-stat .value {{
+            font-family: 'Orbitron', sans-serif;
+            font-size: 1.5rem;
+            color: var(--text-primary);
+            margin-bottom: 5px;
+        }}
+        
+        .overview-stat .label {{
+            font-size: 0.65rem;
+            color: var(--text-dim);
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+        }}
+        
+        .memory-status {{
+            font-size: 0.6rem;
+            margin-top: 4px;
+            padding: 2px 6px;
+            border-radius: 3px;
+            display: inline-block;
+        }}
+        
+        .memory-status.encrypted {{
+            color: var(--success);
+        }}
+        
+        .memory-status.warning {{
+            color: var(--warning);
+            animation: blink 2s infinite;
+        }}
+        
+        /* Model Selector */
+        .model-selector {{
+            position: relative;
+            cursor: pointer;
+        }}
+        
+        .model-dropdown {{
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+        }}
+        
+        .model-current {{
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.9rem;
+            color: var(--text-primary);
+            max-width: 120px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }}
+        
+        .model-arrow {{
+            font-size: 0.6rem;
+            color: var(--text-dim);
+            transition: transform 0.2s;
+        }}
+        
+        .model-selector:hover .model-arrow {{
+            color: var(--gold);
+        }}
+        
+        .model-list {{
+            display: none;
+            position: absolute;
+            top: 100%;
+            left: 0;
+            right: 0;
+            background: var(--bg-panel);
+            border: 1px solid var(--border);
+            border-top: none;
+            max-height: 200px;
+            overflow-y: auto;
+            z-index: 100;
+        }}
+        
+        .model-list.open {{
+            display: block;
+        }}
+        
+        .model-item {{
+            padding: 10px 15px;
+            font-size: 0.75rem;
+            font-family: 'JetBrains Mono', monospace;
+            color: var(--text-secondary);
+            border-bottom: 1px solid var(--border);
+            cursor: pointer;
+            transition: background 0.2s;
+        }}
+        
+        .model-item:last-child {{
+            border-bottom: none;
+        }}
+        
+        .model-item:hover {{
+            background: var(--bg-panel-light);
+            color: var(--text-primary);
+        }}
+        
+        .model-item.active {{
+            color: var(--green);
+            background: rgba(45, 90, 39, 0.1);
+        }}
+        
+        .model-item.loading {{
+            color: var(--gold);
+            font-style: italic;
+        }}
+        
+        /* Cron Jobs */
+        .cron-jobs {{
+            grid-column: 1 / -1;
+        }}
+        
+        .cron-tabs {{
+            display: flex;
+            gap: 5px;
+            margin-bottom: 15px;
+        }}
+        
+        .cron-tab {{
+            padding: 8px 16px;
+            background: var(--bg-panel-light);
+            border: 1px solid var(--border);
+            color: var(--text-secondary);
+            font-size: 0.7rem;
+            cursor: pointer;
+            transition: all 0.2s;
+        }}
+        
+        .cron-tab:hover, .cron-tab.active {{
+            background: var(--border-glow);
+            color: var(--text-primary);
+        }}
+        
+        .cron-list {{
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }}
+        
+        .cron-item {{
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 12px 15px;
+            background: var(--bg-panel-light);
+            border: 1px solid var(--border);
+            font-size: 0.75rem;
+        }}
+        
+        .cron-item-info {{
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }}
+        
+        .cron-item-name {{
+            color: var(--text-primary);
+            font-weight: 500;
+        }}
+        
+        .cron-item-schedule {{
+            color: var(--text-dim);
+            font-size: 0.65rem;
+        }}
+        
+        .cron-item-status {{
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }}
+        
+        .cron-badge {{
+            padding: 4px 10px;
+            font-size: 0.6rem;
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+        }}
+        
+        .cron-badge.idle {{
+            background: var(--bg-panel);
+            color: var(--text-dim);
+            border: 1px solid var(--border);
+        }}
+        
+        .cron-badge.running {{
+            background: var(--green);
+            color: white;
+        }}
+        
+        .cron-toggle {{
+            width: 40px;
+            height: 20px;
+            background: var(--bg-panel);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            cursor: pointer;
+            position: relative;
+        }}
+        
+        .cron-toggle.active {{
+            background: var(--green);
+            border-color: var(--green);
+        }}
+        
+        .cron-toggle::after {{
+            content: '';
+            position: absolute;
+            top: 2px;
+            left: 2px;
+            width: 14px;
+            height: 14px;
+            background: var(--text-dim);
+            border-radius: 50%;
+            transition: all 0.2s;
+        }}
+        
+        .cron-toggle.active::after {{
+            left: 22px;
+            background: white;
+        }}
+        
+        /* Memory Search Bar */
+        .memory-search-bar {{
+            display: flex;
+            gap: 8px;
+            padding: 10px 15px;
+            border-bottom: 1px solid var(--border);
+        }}
+        
+        .memory-search-input {{
+            flex: 1;
+            padding: 8px 12px;
+            background: var(--bg-panel);
+            border: 1px solid var(--border);
+            color: var(--text-primary);
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.75rem;
+        }}
+        
+        .memory-search-input:focus {{
+            outline: none;
+            border-color: var(--border-glow);
+        }}
+        
+        .memory-search-btn {{
+            padding: 8px 12px;
+            background: var(--bg-panel);
+            border: 1px solid var(--border);
+            color: var(--text-dim);
+            cursor: pointer;
+        }}
+        
+        .memory-search-btn:hover {{
+            color: var(--success);
+            border-color: var(--success);
+        }}
+        
+        /* Input Area */
+        .input-area {{
+            grid-column: 1 / -1;
+            display: flex;
+            gap: 10px;
+        }}
+        
+        .message-input {{
+            flex: 1;
+            padding: 15px 20px;
+            background: var(--bg-panel);
+            border: 1px solid var(--border);
+            color: var(--text-primary);
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.85rem;
+            resize: none;
+        }}
+        
+        .message-input:focus {{
+            outline: none;
+            border-color: var(--border-glow);
+        }}
+        
+        .message-input::placeholder {{
+            color: var(--text-dim);
+        }}
+        
+        .send-btn {{
+            padding: 15px 30px;
+            background: var(--border-glow);
+            border: 1px solid var(--border);
+            color: var(--text-primary);
+            font-family: 'Orbitron', sans-serif;
+            font-size: 0.8rem;
+            letter-spacing: 0.1em;
+            cursor: pointer;
+            transition: all 0.2s;
+        }}
+        
+        .send-btn:hover {{
+            background: var(--text-dim);
+        }}
+        
+        /* Mode Toggle */
+        .mode-toggle {{
+            display: flex;
+            justify-content: center;
+            gap: 20px;
+            margin: 30px 0;
+        }}
+        
+        /* Conversation Panel */
+        .conversation.panel {{
+            grid-column: 1 / -1;
+        }}
+        
+        .conversation.panel .panel-header {{
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }}
+        
+        .toggle-btn {{
+            background: none;
+            border: none;
+            color: var(--text-dim);
+            cursor: pointer;
+            font-size: 0.8rem;
+            padding: 4px 8px;
+        }}
+        
+        .toggle-btn:hover {{
+            color: var(--gold);
+        }}
+        
+        /* Conversation Panel Layout */
+        .conversation.panel {{
+            display: flex;
+            flex-direction: column;
+            height: 220px;
+        }}
+        
+        .messages {{
+            flex: 1;
+            overflow-y: auto;
+            min-height: 100px;
+            padding: 10px;
+        }}
+        
+        .messages.collapsed {{
+            display: none;
+        }}
+        
+        .input-area {{
+            display: flex;
+            gap: 10px;
+            padding: 12px;
+            border-top: 1px solid var(--border);
+            background: var(--bg-panel-light);
+        }}
+        
+        .message-input {{
+            flex: 1;
+            padding: 10px 15px;
+            background: var(--bg-dark);
+            border: 1px solid var(--border);
+            color: var(--text-primary);
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.85rem;
+        }}
+        
+        .message-input:focus {{
+            outline: none;
+            border-color: var(--border-glow);
+        }}
+        
+        .message-input::placeholder {{
+            color: var(--text-dim);
+        }}
+        
+        .send-btn {{
+            padding: 10px 20px;
+            background: var(--border-glow);
+            border: 1px solid var(--border);
+            color: var(--text-primary);
+            font-family: 'Orbitron', sans-serif;
+            font-size: 0.75rem;
+            letter-spacing: 0.1em;
+            cursor: pointer;
+            transition: all 0.2s;
+        }}
+        
+        .send-btn:hover {{
+            background: var(--text-dim);
+        }}
+        
+        .message {{
+            padding: 8px 12px;
+            margin-bottom: 8px;
+            font-size: 0.8rem;
+            line-height: 1.4;
+            border-radius: 4px;
+        }}
+        
+        .message.user {{
+            background: var(--bg-panel-light);
+            border-left: 3px solid var(--border-glow);
+        }}
+        
+        .message.assistant {{
+            background: rgba(107, 63, 160, 0.1);
+            border-left: 3px solid var(--purple);
+        }}
+        
+        .memory-search-header {{
+            padding: 10px 15px;
+            background: rgba(0, 255, 0, 0.1);
+            border-bottom: 1px solid var(--border);
+            font-size: 0.75rem;
+            color: var(--success);
+        }}
+        
+        .memory-result {{
+            padding: 12px 15px;
+            border-bottom: 1px solid var(--border);
+            background: rgba(0, 255, 0, 0.05);
+        }}
+        
+        .memory-result-you {{
+            color: var(--text-primary);
+            font-size: 0.8rem;
+            margin-bottom: 5px;
+        }}
+        
+        .memory-result-gerald {{
+            color: var(--purple);
+            font-size: 0.8rem;
+            margin-bottom: 5px;
+        }}
+        
+        .memory-result-time {{
+            font-size: 0.65rem;
+            color: var(--text-dim);
+        }}
+        
+        .message .role {{
+            font-size: 0.65rem;
+            color: var(--text-dim);
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+            margin-bottom: 5px;
+        }}
+        
+        /* Settings Button */
+        .settings-btn {{
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            width: 50px;
+            height: 50px;
+            background: var(--bg-panel);
+            border: 1px solid var(--border);
+            color: var(--text-secondary);
+            font-size: 1.5rem;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s;
+        }}
+        
+        .settings-btn:hover {{
+            background: var(--border-glow);
+            color: var(--text-primary);
+        }}
+        
+        /* Settings Modal - Old School Stereo Fixtures */
+        .modal-overlay {{
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.8);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 1000;
+        }}
+        
+        .modal-overlay.active {{
+            display: flex;
+        }}
+        
+        .modal {{
+            width: 600px;
+            max-height: 80vh;
+            background: var(--bg-panel);
+            border: 2px solid var(--border);
+            overflow: hidden;
+        }}
+        
+        .modal-header {{
+            padding: 20px;
+            background: var(--bg-panel-light);
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }}
+        
+        .modal-title {{
+            font-family: 'Orbitron', sans-serif;
+            font-size: 0.9rem;
+            letter-spacing: 0.2em;
+            color: var(--text-secondary);
+        }}
+        
+        .modal-close {{
+            background: none;
+            border: none;
+            color: var(--text-dim);
+            font-size: 1.5rem;
+            cursor: pointer;
+        }}
+        
+        .modal-close:hover {{
+            color: var(--text-primary);
+        }}
+        
+        .modal-tabs {{
+            display: flex;
+            border-bottom: 1px solid var(--border);
+            background: var(--bg-dark);
+        }}
+        
+        .modal-tab {{
+            flex: 1;
+            padding: 12px;
+            background: none;
+            border: none;
+            color: var(--text-dim);
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.7rem;
+            letter-spacing: 0.1em;
+            cursor: pointer;
+            transition: all 0.2s;
+        }}
+        
+        .modal-tab:hover, .modal-tab.active {{
+            background: var(--bg-panel);
+            color: var(--text-primary);
+        }}
+        
+        .modal-tab.active {{
+            border-bottom: 2px solid var(--gold);
+        }}
+        
+        .modal-content {{
+            padding: 20px;
+            max-height: 400px;
+            overflow-y: auto;
+        }}
+        
+        .settings-group {{
+            margin-bottom: 20px;
+        }}
+        
+        .settings-group-title {{
+            font-size: 0.7rem;
+            color: var(--text-dim);
+            letter-spacing: 0.1em;
+            margin-bottom: 10px;
+            text-transform: uppercase;
+        }}
+        
+        .settings-item {{
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px 0;
+            border-bottom: 1px solid var(--border);
+        }}
+        
+        .settings-label {{
+            font-size: 0.8rem;
+            color: var(--text-secondary);
+        }}
+        
+        .settings-value {{
+            font-size: 0.75rem;
+            color: var(--text-dim);
+        }}
+        
+        .settings-input {{
+            padding: 8px 12px;
+            background: var(--bg-dark);
+            border: 1px solid var(--border);
+            color: var(--text-primary);
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.75rem;
+            width: 200px;
+        }}
+        
+        .settings-input:focus {{
+            outline: none;
+            border-color: var(--border-glow);
+        }}
+        
+        /* Knob controls like old stereo */
+        .knob-control {{
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }}
+        
+        .knob {{
+            width: 40px;
+            height: 40px;
+            background: linear-gradient(135deg, var(--bg-panel-light) 0%, var(--bg-dark) 100%);
+            border: 2px solid var(--border);
+            border-radius: 50%;
+            position: relative;
+            cursor: pointer;
+        }}
+        
+        .knob::after {{
+            content: '';
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 2px;
+            height: 12px;
+            background: var(--text-dim);
+            transform: translate(-50%, -80%);
+        }}
+        
+        .knob-value {{
+            font-size: 0.7rem;
+            color: var(--text-secondary);
+            min-width: 50px;
+        }}
+        
+        /* Setup Modal */
+        .setup-step {{
+            padding: 20px 0;
+        }}
+        
+        .qr-loading {{
+            padding: 60px;
+            color: var(--text-dim);
+            font-size: 0.8rem;
+        }}
+        
+        .setup-btn:hover {{
+            background: var(--border-glow);
+            border-color: var(--gold);
+        }}
+        
+        .setup-btn.connected {{
+            color: var(--green);
+            border-color: var(--green);
+        }}
+        
+        /* Responsive */
+        @media (max-width: 900px) {{
+            .main-grid {{
+                grid-template-columns: 1fr 1fr;
+                grid-template-areas:
+                    "monitor relay"
+                    "tier tier"
+                    "overview overview"
+                    "conversation conversation"
+                    "cron cron";
+            }}
+            
+            .tier-slider {{
+                flex-direction: row;
+                justify-content: center;
+                padding: 10px 0;
+            }}
+            
+            .tier-option {{
+                border-bottom: none;
+                border-right: 1px solid var(--border);
+                padding: 10px 20px;
+            }}
+            
+            .tier-option:last-child {{
+                border-right: none;
+            }}
+            
+            .overview-content {{
+                grid-template-columns: repeat(2, 1fr);
+            }}
+            
+            .header h1 {{
+                font-size: 1.5rem;
+                letter-spacing: 0.2em;
+            }}
+        }}
+    </style>
+</head>
+<body>
+    <div class="container">
+        <!-- Header -->
+        <header class="header">
+            <h1>DUMCLAW</h1>
+            <div class="subtitle">LOCAL AI AGENT PLATFORM v2.0</div>
+        </header>
+        
+        <!-- Status Bar -->
+        <div class="status-bar">
+            <div class="status-item">
+                <span class="startup-dot listening" id="status-dot"></span>
+                <span id="status-text">LISTENING</span>
+            </div>
+            <div class="status-item">
+                <span>TIER: <span id="current-tier">DUM</span></span>
+            </div>
+            <div class="status-item">
+                <span id="uptime">UP: 0h 0m 0s</span>
+            </div>
+        </div>
+        
+        <!-- Main Grid -->
+        <div class="main-grid">
+            <!-- System Monitor -->
+            <div class="panel system-monitor">
+                <div class="panel-header">
+                    <span>SYSTEM MONITOR</span>
+                    <span class="icon">[SYS]</span>
+                </div>
+                <div class="monitor-graph">
+                    <canvas id="system-graph" width="380" height="80"></canvas>
+                </div>
+                <div class="monitor-legend">
+                    <span class="legend-item ram">RAM <span id="ram-pct">--</span></span>
+                    <span class="legend-item cpu">CPU <span id="cpu-pct">--</span></span>
+                    <span class="legend-item llm" id="llm-status">LLM --</span>
+                    <span class="legend-item time" id="sys-time">--:--:--</span>
+                </div>
+            </div>
+            
+            <!-- Relay Status -->
+            <div class="panel relay-status" style="grid-area: relay;">
+                <div class="panel-header">
+                    <span>RELAY STATUS</span>
+                    <span class="icon">[NET]</span>
+                </div>
+                <div class="relay-list" id="relay-list">
+                    <div class="relay-item">
+                        <span class="relay-url">Loading...</span>
+                        <div class="relay-status">
+                            <div class="relay-indicator"></div>
+                            <span>--</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- System Overview -->
+            <div class="panel system-overview" style="grid-area: overview;">
+                <div class="panel-header">
+                    <span>SYSTEM OVERVIEW</span>
+                    <span class="icon">[INFO]</span>
+                </div>
+                <div class="overview-content">
+                    <div class="overview-stat model-selector">
+                        <div class="model-dropdown" id="model-dropdown">
+                            <span class="model-current" id="stat-model">--</span>
+                            <span class="model-arrow">▼</span>
+                        </div>
+                        <div class="label">Model</div>
+                        <div class="model-list" id="model-list">
+                            <!-- Populated by JS -->
+                        </div>
+                    </div>
+                    <div class="overview-stat">
+                        <div class="value" id="stat-memory">0</div>
+                        <div class="label">Memory</div>
+                        <div class="memory-status" id="memory-status"></div>
+                    </div>
+                    <div class="overview-stat">
+                        <div class="value" id="stat-skills">{len(self.cron_jobs)}</div>
+                        <div class="label">Skills</div>
+                    </div>
+                    <div class="overview-stat">
+                        <div class="value" id="stat-npub">--</div>
+                        <div class="label">Npub</div>
+                    </div>
+                    <div class="overview-stat">
+                        <button class="setup-btn" id="setup-bunker-btn" style="
+                            background: var(--bg-panel-light);
+                            border: 1px solid var(--border);
+                            color: var(--gold);
+                            padding: 10px 15px;
+                            font-family: 'JetBrains Mono', monospace;
+                            font-size: 0.7rem;
+                            cursor: pointer;
+                            transition: all 0.2s;
+                        ">
+                            Connect Bunker
+                        </button>
+                        <div class="label">Security</div>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Tier Slider -->
+            <div class="panel tier-slider" id="tier-slider">
+                <div class="tier-option" data-tier="dum">
+                    <span class="tier-label">DUM</span>
+                    <span class="tier-indicator">▲</span>
+                </div>
+                <div class="tier-option" data-tier="agent">
+                    <span class="tier-label">AGENT</span>
+                </div>
+                <div class="tier-option" data-tier="pro">
+                    <span class="tier-label">PRO</span>
+                    <span class="tier-indicator">▼</span>
+                </div>
+            </div>
+            
+            <!-- Conversation -->
+            <div class="panel conversation" id="conversation-panel" style="grid-area: conversation;">
+                <div class="panel-header">
+                    <span>CONVERSATION</span>
+                    <button class="toggle-btn" id="toggle-conversation" title="Toggle">▼</button>
+                </div>
+                <div class="memory-search-bar" id="memory-search-bar">
+                    <input type="text" class="memory-search-input" id="memory-search-input" placeholder="Search memories..." />
+                    <button class="memory-search-btn" id="memory-search-btn">🔍</button>
+                </div>
+                <div class="messages" id="messages">
+                    <!-- Messages here -->
+                </div>
+                <div class="input-area">
+                    <input type="text" class="message-input" id="message-input" placeholder="Send a message..." />
+                    <button class="send-btn" id="send-btn">SEND</button>
+                </div>
+            </div>
+            
+            <!-- Cron Jobs -->
+            <div class="panel cron-jobs" style="grid-area: cron;">
+                <div class="panel-header">
+                    <span>CRON JOBS</span>
+                    <span class="icon">[SCH]</span>
+                </div>
+                <div class="cron-tabs">
+                    <button class="cron-tab active">ALL</button>
+                    <button class="cron-tab">ENABLED</button>
+                    <button class="cron-tab">DISABLED</button>
+                    <button class="cron-tab" style="margin-left: auto; color: var(--gold);">+ ADD</button>
+                </div>
+                <div class="cron-list" id="cron-list">
+                    <!-- Populated by JS -->
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Settings Button -->
+    <button class="settings-btn" id="settings-btn">⚙</button>
+    
+    <!-- Setup Modal (QR Code) -->
+    <div class="modal-overlay" id="setup-overlay">
+        <div class="modal" style="max-width: 500px;">
+            <div class="modal-header">
+                <span class="modal-title">▣ BUNKER SETUP ▣</span>
+                <button class="modal-close" id="setup-close">×</button>
+            </div>
+            <div class="modal-content" id="setup-content">
+                <div class="setup-step" id="setup-step-1">
+                    <p style="text-align: center; color: var(--text-secondary); margin-bottom: 20px;">
+                        Scan this QR code with your NIP-46 bunker app to secure your memories.
+                    </p>
+                    <div id="qr-container" style="text-align: center; margin: 20px 0;">
+                        <div class="qr-loading">Generating QR code...</div>
+                    </div>
+                    <p style="text-align: center; color: var(--text-dim); font-size: 0.75rem;">
+                        The bunker will generate and store your encryption key.
+                    </p>
+                </div>
+                <div class="setup-step" id="setup-step-2" style="display: none;">
+                    <div class="setup-status" style="text-align: center; padding: 40px 0;">
+                        <div class="status-icon" style="font-size: 3rem; margin-bottom: 20px;">⏳</div>
+                        <p style="color: var(--text-primary); margin-bottom: 10px;">Waiting for bunker...</p>
+                        <p style="color: var(--text-dim); font-size: 0.8rem;">Make sure your bunker app is open and connected.</p>
+                    </div>
+                </div>
+                <div class="setup-step" id="setup-step-3" style="display: none;">
+                    <div class="setup-success" style="text-align: center; padding: 40px 0;">
+                        <div class="status-icon" style="font-size: 3rem; margin-bottom: 20px;">🔒</div>
+                        <p style="color: var(--green); margin-bottom: 10px;">Bunker Connected!</p>
+                        <p style="color: var(--text-dim); font-size: 0.8rem;">Your memories will be encrypted with your bunker's key.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Settings Modal -->
+    <div class="modal-overlay" id="modal-overlay">
+        <div class="modal">
+            <div class="modal-header">
+                <span class="modal-title">▣ SYSTEM CONFIGURATION ▣</span>
+                <button class="modal-close" id="modal-close">×</button>
+            </div>
+            <div class="modal-tabs">
+                <button class="modal-tab active" data-tab="relays">RELAYS</button>
+                <button class="modal-tab" data-tab="filters">FILTERS</button>
+                <button class="modal-tab" data-tab="nip46">NIP-46</button>
+                <button class="modal-tab" data-tab="privacy">PRIVACY</button>
+                <button class="modal-tab" data-tab="skills">SKILLS</button>
+                <button class="modal-tab" data-tab="logs">LOGS</button>
+            </div>
+            <div class="modal-content" id="modal-content">
+                <!-- Tab content loaded dynamically -->
+            </div>
+        </div>
+    </div>
+    
+    <script>
+        // WebSocket connection
+        let ws = null;
+        const statusDot = document.getElementById('status-dot');
+        const statusText = document.getElementById('status-text');
+        const uptimeEl = document.getElementById('uptime');
+        
+        function connect() {{
+            const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+            ws = new WebSocket(`${{protocol}}//${{window.location.host}}/ws`);
+            
+            ws.onopen = () => {{
+                statusDot.className = 'startup-dot listening';
+                statusText.textContent = 'LISTENING';
+                updateStatus();
+            }};
+            
+            ws.onclose = () => {{
+                statusDot.className = 'startup-dot error';
+                statusText.textContent = 'OFFLINE';
+                setTimeout(connect, 3000);
+            }};
+            
+            ws.onerror = () => {{
+                statusDot.className = 'startup-dot error';
+                statusText.textContent = 'ERROR';
+            }};
+            
+            ws.onmessage = (event) => {{
+                try {{
+                    const msg = JSON.parse(event.data);
+                    if (msg.action === 'status') {{
+                        updateUI(msg.data);
+                    }} else if (msg.action === 'message') {{
+                        addMessage('assistant', msg.response.content);
+                    }} else if (msg.action === 'startup') {{
+                        updateStartup(msg.items);
+                    }}
+                }} catch (e) {{}}
+            }};
+        }}
+        
+        function updateStatus() {{
+            if (ws && ws.readyState === WebSocket.OPEN) {{
+                ws.send(JSON.stringify({{ action: 'status' }}));
+            }}
+            setTimeout(updateStatus, 5000);
+        }}
+        
+        function updateUI(data) {{
+            document.getElementById('current-tier').textContent = data.tier.toUpperCase();
+            document.getElementById('stat-model').textContent = data.model || '--';
+            document.getElementById('stat-memory').textContent = data.memory_entries;
+            document.getElementById('stat-npub').textContent = data.npub ? data.npub.slice(0, 12) + '...' : '--';
+            
+            // Memory encryption status
+            const memStatus = document.getElementById('memory-status');
+            if (memStatus) {{
+                const encStatus = data.memory_encrypted || 'local';
+                if (encStatus === 'bunker') {{
+                    memStatus.textContent = '🔒 Bunker';
+                    memStatus.className = 'memory-status encrypted';
+                }} else if (encStatus === 'local') {{
+                    memStatus.textContent = '🔒 Local';
+                    memStatus.className = 'memory-status encrypted';
+                }} else {{
+                    memStatus.textContent = '⚠ Unlocked';
+                    memStatus.className = 'memory-status warning';
+                }}
+            }}
+            
+            // Update mode buttons
+            document.querySelectorAll('.mode-btn').forEach(btn => {{
+                btn.classList.toggle('active', btn.dataset.tier === data.tier);
+            }});
+        }}
+        
+        // Model Selector
+        function loadModels() {{
+            fetch('/api/models')
+                .then(r => r.json())
+                .then(data => {{
+                    const list = document.getElementById('model-list');
+                    const current = document.getElementById('stat-model');
+                    
+                    if (data.models && data.models.length > 0) {{
+                        list.innerHTML = data.models.map(model => `
+                            <div class="model-item ${{model === data.current ? 'active' : ''}}" data-model="${{model}}">
+                                ${{model}}
+                            </div>
+                        `).join('');
+                        
+                        // Add click handlers
+                        list.querySelectorAll('.model-item').forEach(item => {{
+                            item.addEventListener('click', () => switchModel(item.dataset.model));
+                        }});
+                    }} else {{
+                        list.innerHTML = '<div class="model-item loading">Loading models...</div>';
+                    }}
+                }});
+        }}
+        
+        function switchModel(model) {{
+            const list = document.getElementById('model-list');
+            list.querySelectorAll('.model-item').forEach(item => {{
+                item.classList.remove('active');
+                if (item.dataset.model === model) {{
+                    item.classList.add('loading');
+                    item.textContent = 'Switching...';
+                }}
+            }});
+            
+            fetch('/api/models/switch', {{
+                method: 'POST',
+                headers: {{ 'Content-Type': 'application/json' }},
+                body: JSON.stringify({{ model }})
+            }})
+            .then(r => r.json())
+            .then(data => {{
+                if (data.success) {{
+                    document.getElementById('stat-model').textContent = model;
+                    loadModels(); // Reload to update active state
+                }} else {{
+                    alert('Failed to switch model: ' + (data.error || 'Unknown error'));
+                    loadModels();
+                }}
+            }});
+        }}
+        
+        // Toggle model dropdown
+        document.addEventListener('DOMContentLoaded', () => {{
+            const dropdown = document.getElementById('model-dropdown');
+            const list = document.getElementById('model-list');
+            
+            dropdown.addEventListener('click', () => {{
+                list.classList.toggle('open');
+                if (list.classList.contains('open')) {{
+                    loadModels();
+                }}
+            }});
+            
+            // Close on outside click
+            document.addEventListener('click', (e) => {{
+                if (!e.target.closest('.model-selector')) {{
+                    list.classList.remove('open');
+                }}
+            }});
+        }});
+        
+        function addMessage(role, content) {{
+            const conv = document.getElementById('conversation');
+            const msg = document.createElement('div');
+            msg.className = `message ${{role}}`;
+            msg.innerHTML = `
+                <div class="role">${{role === 'user' ? 'You' : 'Dumclaw'}}</div>
+                <div class="content">${{content}}</div>
+            `;
+            conv.insertBefore(msg, conv.firstChild);
+            conv.scrollTop = 0;
+        }}
+        
+        // Toggle conversation visibility
+        document.getElementById('toggle-conversation').addEventListener('click', () => {{
+            const conv = document.getElementById('conversation');
+            const btn = document.getElementById('toggle-conversation');
+            conv.classList.toggle('collapsed');
+            btn.textContent = conv.classList.contains('collapsed') ? '▶' : '▼';
+        }});
+        
+        function updateStartup(items) {{
+            // Find the running step (current action)
+            const runningItem = items.find(item => item.status === 'running');
+            
+            if (runningItem) {{
+                statusDot.className = 'startup-dot running';
+                statusText.textContent = runningItem.name;
+            }} else {{
+                // Check if startup is complete
+                const allDone = items.every(item => item.status === 'done');
+                if (allDone) {{
+                    statusDot.className = 'startup-dot done';
+                    statusText.textContent = 'All systems ready';
+                    // Return to listening after a short delay
+                    setTimeout(() => {{
+                        statusDot.className = 'startup-dot listening';
+                        statusText.textContent = 'LISTENING';
+                    }}, 2000);
+                }}
+            }}
+        }}
+        
+        // System Monitor
+        const graphData = {{ ram: [], cpu: [] }};
+        const maxDataPoints = 30;
+        
+        function updateSystemStats() {{
+            fetch('/api/system-stats')
+                .then(r => r.json())
+                .then(data => {{
+                    // Update percentages
+                    document.getElementById('ram-pct').textContent = data.ram + '%';
+                    document.getElementById('cpu-pct').textContent = data.cpu + '%';
+                    document.getElementById('sys-time').textContent = data.time;
+                    
+                    // Update LLM status
+                    const llmEl = document.getElementById('llm-status');
+                    const statusText = document.getElementById('status-text').textContent;
+                    
+                    if (statusText.includes('loading') || statusText.includes('Ollama')) {{
+                        llmEl.textContent = 'LLM loading...';
+                        llmEl.className = 'legend-item llm loading';
+                    }} else if (data.llm_ready) {{
+                        llmEl.textContent = 'LLM OK';
+                        llmEl.className = 'legend-item llm ready';
+                    }} else {{
+                        llmEl.textContent = 'LLM --';
+                        llmEl.className = 'legend-item llm';
+                    }}
+                    
+                    // Add to graph data
+                    graphData.ram.push(data.ram);
+                    graphData.cpu.push(data.cpu);
+                    
+                    // Keep only last N points
+                    if (graphData.ram.length > maxDataPoints) {{
+                        graphData.ram.shift();
+                        graphData.cpu.shift();
+                    }}
+                    
+                    // Draw graph
+                    drawGraph();
+                }});
+        }}
+        
+        function drawGraph() {{
+            const canvas = document.getElementById('system-graph');
+            if (!canvas) return;
+            
+            const ctx = canvas.getContext('2d');
+            const w = canvas.width;
+            const h = canvas.height;
+            
+            // Clear
+            ctx.fillStyle = '#0a0a0a';
+            ctx.fillRect(0, 0, w, h);
+            
+            // Draw grid lines
+            ctx.strokeStyle = '#1a1a1a';
+            ctx.lineWidth = 1;
+            for (let i = 0; i <= 4; i++) {{
+                const y = (h / 4) * i;
+                ctx.beginPath();
+                ctx.moveTo(0, y);
+                ctx.lineTo(w, y);
+                ctx.stroke();
+            }}
+            
+            // Draw RAM line (green)
+            if (graphData.ram.length > 1) {{
+                ctx.strokeStyle = '#4a8a42';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                for (let i = 0; i < graphData.ram.length; i++) {{
+                    const x = (w / maxDataPoints) * i;
+                    const y = h - (graphData.ram[i] / 100) * h;
+                    if (i === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                }}
+                ctx.stroke();
+            }}
+            
+            // Draw CPU line (orange)
+            if (graphData.cpu.length > 1) {{
+                ctx.strokeStyle = '#cc5500';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                for (let i = 0; i < graphData.cpu.length; i++) {{
+                    const x = (w / maxDataPoints) * i;
+                    const y = h - (graphData.cpu[i] / 100) * h;
+                    if (i === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                }}
+                ctx.stroke();
+            }}
+        }}
+        
+        // Event listeners
+        document.getElementById('send-btn').addEventListener('click', sendMessage);
+        document.getElementById('message-input').addEventListener('keypress', (e) => {{
+            if (e.key === 'Enter') sendMessage();
+        }});
+        
+        // Memory search
+        document.getElementById('memory-search-btn').addEventListener('click', searchMemories);
+        document.getElementById('memory-search-input').addEventListener('keypress', (e) => {{
+            if (e.key === 'Enter') searchMemories();
+        }});
+        
+        function searchMemories() {{
+            const input = document.getElementById('memory-search-input');
+            const query = input.value.trim();
+            if (!query) return;
+            
+            fetch('/api/memory/search?q=' + encodeURIComponent(query))
+                .then(r => r.json())
+                .then(data => {{
+                    const messagesDiv = document.getElementById('messages');
+                    
+                    // Add search header
+                    const header = document.createElement('div');
+                    header.className = 'memory-search-header';
+                    header.textContent = '🔍 Memory Search: "' + query + '" (' + data.results.length + ' results)';
+                    messagesDiv.appendChild(header);
+                    
+                    // Add results
+                    data.results.forEach(result => {{
+                        const div = document.createElement('div');
+                        div.className = 'memory-result';
+                        div.innerHTML = '<div class="memory-result-you">You: ' + escapeHtml(result.user) + '</div>' +
+                                       '<div class="memory-result-gerald">Gerald: ' + escapeHtml(result.assistant) + '</div>' +
+                                       '<div class="memory-result-time">' + result.timestamp + '</div>';
+                        messagesDiv.appendChild(div);
+                    }});
+                    
+                    // Scroll to bottom
+                    messagesDiv.scrollTop = messagesDiv.scrollHeight;
+                }});
+        }}
+        
+        function escapeHtml(text) {{
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }}
+        
+        function sendMessage() {{
+            const input = document.getElementById('message-input');
+            const msg = input.value.trim();
+            if (!msg) return;
+            
+            addMessage('user', msg);
+            input.value = '';
+            
+            if (ws && ws.readyState === WebSocket.OPEN) {{
+                ws.send(JSON.stringify({{ action: 'message', content: msg }}));
+            }} else {{
+                fetch('/api/message', {{
+                    method: 'POST',
+                    headers: {{ 'Content-Type': 'application/json' }},
+                    body: JSON.stringify({{ message: msg }})
+                }})
+                .then(r => r.json())
+                .then(data => {{
+                    if (data.success) {{
+                        addMessage('assistant', data.response.content);
+                    }}
+                }});
+            }}
+        }}
+        
+        // Tier slider
+        document.querySelectorAll('.tier-option').forEach(option => {{
+            option.addEventListener('click', () => {{
+                const tier = option.dataset.tier;
+                
+                // Update active state
+                document.querySelectorAll('.tier-option').forEach(o => o.classList.remove('active'));
+                option.classList.add('active');
+                
+                // Update ambient lighting
+                document.body.className = 'tier-' + tier;
+                
+                // Update status bar
+                document.getElementById('current-tier').textContent = tier.toUpperCase();
+                
+                // Send to backend
+                if (ws && ws.readyState === WebSocket.OPEN) {{
+                    ws.send(JSON.stringify({{ action: 'set_tier', tier }}));
+                }}
+                fetch('/api/tier', {{
+                    method: 'POST',
+                    headers: {{ 'Content-Type': 'application/json' }},
+                    body: JSON.stringify({{ tier }})
+                }});
+                
+                // Trigger LLM load (space launch effect)
+                statusDot.className = 'startup-dot running';
+                statusText.textContent = 'Ollama loading...';
+                
+                // Make a dummy chat call to trigger LLM load
+                fetch('/api/message', {{
+                    method: 'POST',
+                    headers: {{ 'Content-Type': 'application/json' }},
+                    body: JSON.stringify({{ message: '' }})
+                }});
+            }});
+        }});
+        
+        // Initialize tier from backend
+        fetch('/api/status')
+            .then(r => r.json())
+            .then(data => {{
+                const tier = data.tier || 'dum';
+                document.body.className = 'tier-' + tier;
+                document.querySelectorAll('.tier-option').forEach(o => {{
+                    o.classList.toggle('active', o.dataset.tier === tier);
+                }});
+            }});
+        
+        // Settings modal
+        const modal = document.getElementById('modal-overlay');
+        document.getElementById('settings-btn').addEventListener('click', () => {{
+            modal.classList.add('active');
+            loadSettingsTab('relays');
+        }});
+        document.getElementById('modal-close').addEventListener('click', () => {{
+            modal.classList.remove('active');
+        }});
+        modal.addEventListener('click', (e) => {{
+            if (e.target === modal) modal.classList.remove('active');
+        }});
+        
+        document.querySelectorAll('.modal-tab').forEach(tab => {{
+            tab.addEventListener('click', () => {{
+                document.querySelectorAll('.modal-tab').forEach(t => t.classList.remove('active'));
+                tab.classList.add('active');
+                loadSettingsTab(tab.dataset.tab);
+            }});
+        }});
+        
+        function loadSettingsTab(tab) {{
+            const content = document.getElementById('modal-content');
+            const tabs = {{
+                relays: `
+                    <div class="settings-group">
+                        <div class="settings-group-title">Active Relays</div>
+                        <div class="settings-item">
+                            <span class="settings-label">wss://relay.snort.social</span>
+                            <div class="knob-control">
+                                <div class="relay-indicator connected"></div>
+                                <span class="settings-value">Connected</span>
+                            </div>
+                        </div>
+                        <div class="settings-item">
+                            <span class="settings-label">wss://nos.lol</span>
+                            <div class="knob-control">
+                                <div class="relay-indicator"></div>
+                                <span class="settings-value">Offline</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="settings-group">
+                        <div class="settings-group-title">Add Relay</div>
+                        <div class="settings-item">
+                            <input type="text" class="settings-input" placeholder="wss://relay.example.com" />
+                            <button class="send-btn" style="padding: 8px 15px;">ADD</button>
+                        </div>
+                    </div>
+                `,
+                filters: `
+                    <div class="settings-group">
+                        <div class="settings-group-title">Event Kinds</div>
+                        <div class="settings-item">
+                            <span class="settings-label">Kind 1 (Notes)</span>
+                            <input type="checkbox" checked />
+                        </div>
+                        <div class="settings-item">
+                            <span class="settings-label">Kind 4 (Encrypted DMs)</span>
+                            <input type="checkbox" checked />
+                        </div>
+                        <div class="settings-item">
+                            <span class="settings-label">Kind 1059 (Gift Wraps)</span>
+                            <input type="checkbox" checked />
+                        </div>
+                    </div>
+                `,
+                nip46: `
+                    <div class="settings-group">
+                        <div class="settings-group-title">Signing Mode</div>
+                        <div class="settings-item">
+                            <span class="settings-label">Current Mode</span>
+                            <span class="settings-value" id="signing-mode">Bot Keys</span>
+                        </div>
+                        <div class="settings-item">
+                            <span class="settings-label">Bunker URI</span>
+                            <input type="text" class="settings-input" placeholder="bunker://..." />
+                        </div>
+                    </div>
+                `,
+                privacy: `
+                    <div class="settings-group">
+                        <div class="settings-group-title">Privacy Shield</div>
+                        <div class="settings-item">
+                            <span class="settings-label">Shield Enabled</span>
+                            <div class="cron-toggle active"></div>
+                        </div>
+                        <div class="settings-item">
+                            <span class="settings-label">Cloud Escalation</span>
+                            <div class="cron-toggle"></div>
+                        </div>
+                    </div>
+                `,
+                skills: `
+                    <div class="settings-group">
+                        <div class="settings-group-title">Installed Skills</div>
+                        <div class="settings-item">
+                            <span class="settings-label">public_post</span>
+                            <span class="settings-value">enabled</span>
+                        </div>
+                        <div class="settings-item">
+                            <span class="settings-label">dm</span>
+                            <span class="settings-value">enabled</span>
+                        </div>
+                        <div class="settings-item">
+                            <span class="settings-label">weather</span>
+                            <span class="settings-value">enabled</span>
+                        </div>
+                    </div>
+                `,
+                logs: `
+                    <div class="settings-group">
+                        <div class="settings-group-title">Recent Logs</div>
+                        <pre style="font-size: 0.7rem; color: var(--text-dim); white-space: pre-wrap;">
+[10:23:45] INFO: Dumclaw initialized
+[10:23:46] INFO: Connecting to Ollama...
+[10:23:47] INFO: Model loaded: granite4:1b
+[10:23:48] INFO: Connecting to relays...
+[10:23:49] INFO: Ready
+                        </pre>
+                    </div>
+                `
+            }};
+            content.innerHTML = tabs[tab] || '<p>No content</p>';
+        }}
+        
+        // Cron jobs rendering
+        function renderCronJobs(jobs) {{
+            const list = document.getElementById('cron-list');
+            list.innerHTML = jobs.map(job => `
+                <div class="cron-item">
+                    <div class="cron-item-info">
+                        <span class="cron-item-name">${{job.name}}</span>
+                        <span class="cron-item-schedule">${{job.schedule}} → ${{job.skill}}</span>
+                    </div>
+                    <div class="cron-item-status">
+                        <span class="cron-badge ${{job.status}}">${{job.status}}</span>
+                        <div class="cron-toggle ${{job.enabled ? 'active' : ''}}" onclick="this.classList.toggle('active')"></div>
+                    </div>
+                </div>
+            `).join('');
+        }}
+        
+        // Load initial data
+        fetch('/api/startup')
+            .then(r => r.json())
+            .then(data => updateStartup(data.items));
+        
+        fetch('/api/cron-jobs')
+            .then(r => r.json())
+            .then(data => renderCronJobs(data));
+        
+        fetch('/api/relays')
+            .then(r => r.json())
+            .then(data => {{
+                document.getElementById('relay-list').innerHTML = data.map(relay => `
+                    <div class="relay-item">
+                        <span class="relay-url">${{relay.url.replace('wss://', '')}}</span>
+                        <div class="relay-status">
+                            <div class="relay-indicator ${{relay.connected ? 'connected' : ''}}"></div>
+                            <span>${{relay.connected ? relay.latency_ms + 'ms' : 'offline'}}</span>
+                        </div>
+                    </div>
+                `).join('');
+            }});
+        
+        // Start WebSocket
+        connect();
+        
+        // Setup Flow
+        const setupOverlay = document.getElementById('setup-overlay');
+        const setupContent = document.getElementById('setup-content');
+        const setupBunkerBtn = document.getElementById('setup-bunker-btn');
+        const setupCloseBtn = document.getElementById('setup-close');
+        
+        function showSetupModal() {{
+            setupOverlay.classList.add('active');
+            startSetup();
+        }}
+        
+        function hideSetupModal() {{
+            setupOverlay.classList.remove('active');
+        }}
+        
+        setupBunkerBtn.addEventListener('click', showSetupModal);
+        setupCloseBtn.addEventListener('click', hideSetupModal);
+        setupOverlay.addEventListener('click', (e) => {{
+            if (e.target === setupOverlay) hideSetupModal();
+        }});
+        
+        async function startSetup() {{
+            // Step 1: Get QR code
+            document.getElementById('setup-step-1').style.display = 'block';
+            document.getElementById('setup-step-2').style.display = 'none';
+            document.getElementById('setup-step-3').style.display = 'none';
+            
+            try {{
+                // Fetch QR code as image
+                const qrContainer = document.getElementById('qr-container');
+                qrContainer.innerHTML = '<img id="setup-qr-image" style="max-width: 300px; border: 10px solid white;" />';
+                
+                const img = document.getElementById('setup-qr-image');
+                img.src = '/api/setup/qr.png?' + Date.now();
+                
+                img.onload = () => {{
+                    // QR loaded successfully, start waiting
+                    waitForBunker();
+                }};
+                
+                img.onerror = () => {{
+                    qrContainer.innerHTML = '<div style="color: var(--red); padding: 20px;">Failed to load QR code. Make sure qrcode[pil] is installed.</div>';
+                }};
+                
+            }} catch (e) {{
+                document.getElementById('qr-container').innerHTML = 
+                    '<div style="color: var(--red);">Failed to generate QR: ' + e.message + '</div>';
+            }}
+        }}
+        
+        async function waitForBunker() {{
+            document.getElementById('setup-step-1').style.display = 'none';
+            document.getElementById('setup-step-2').style.display = 'block';
+            
+            const statusIcon = document.querySelector('.setup-step-2 .status-icon') || 
+                document.getElementById('setup-step-2').querySelector('.status-icon');
+            
+            let attempts = 0;
+            const maxAttempts = 30;
+            
+            while (attempts < maxAttempts) {{
+                try {{
+                    const response = await fetch('/api/setup/wait', {{ method: 'POST' }});
+                    const data = await response.json();
+                    
+                    if (data.success) {{
+                        document.getElementById('setup-step-2').style.display = 'none';
+                        document.getElementById('setup-step-3').style.display = 'block';
+                        
+                        // Complete setup
+                        await completeBunkerSetup();
+                        return;
+                    }}
+                }} catch (e) {{
+                    console.error('Wait error:', e);
+                }}
+                
+                attempts++;
+                await new Promise(r => setTimeout(r, 2000));
+            }}
+            
+            // Timeout
+            document.getElementById('setup-step-2').querySelector('.setup-status').innerHTML = 
+                '<div class="status-icon" style="font-size: 3rem; margin-bottom: 20px;">⏰</div>' +
+                '<p style="color: var(--red); margin-bottom: 10px;">Timeout</p>' +
+                '<p style="color: var(--text-dim); font-size: 0.8rem;">Please try again.</p>';
+        }}
+        
+        async function completeBunkerSetup() {{
+            try {{
+                const response = await fetch('/api/setup/complete', {{ method: 'POST' }});
+                const data = await response.json();
+                
+                if (data.success) {{
+                    setupBunkerBtn.textContent = 'Bunker Connected';
+                    setupBunkerBtn.classList.add('connected');
+                    
+                    // Update memory status in UI
+                    updateStatus();
+                    
+                    // Close modal after delay
+                    setTimeout(hideSetupModal, 2000);
+                }}
+            }} catch (e) {{
+                console.error('Complete error:', e);
+            }}
+        }}
+        
+        // Check existing setup status on load
+        async function checkSetupStatus() {{
+            try {{
+                const response = await fetch('/api/setup/status');
+                const data = await response.json();
+                
+                if (data.status === 'connected') {{
+                    setupBunkerBtn.textContent = 'Bunker Connected';
+                    setupBunkerBtn.classList.add('connected');
+                }}
+            }} catch (e) {{}}
+        }}
+        
+        checkSetupStatus();
+        
+        // Start System Monitor
+        updateSystemStats();
+        setInterval(updateSystemStats, 2000);
+        
+        // Uptime counter
+        let startTime = Date.now();
+        setInterval(() => {{
+            const elapsed = Math.floor((Date.now() - startTime) / 1000);
+            const hours = Math.floor(elapsed / 3600);
+            const minutes = Math.floor((elapsed % 3600) / 60);
+            const seconds = elapsed % 60;
+            uptimeEl.textContent = `UP: ${{hours}}h ${{minutes}}m ${{seconds}}s`;
+        }}, 1000);
+    </script>
+</body>
+</html>"""
+    
+    def set_agent(self, agent):
+        """Set the Dumclaw agent instance."""
+        self.agent = agent
+    
+    def run(self):
+        """Run the web server."""
+        uvicorn.run(self.app, host=self.host, port=self.port, log_level="info")
+    
+    async def broadcast(self, message: Dict):
+        """Broadcast message to all WebSocket clients."""
+        for ws in self.websockets:
+            try:
+                await ws.send_json(message)
+            except Exception:
+                pass
+
+
+def start_web(host: str = "localhost", port: int = 8080, agent=None):
+    """Start the web UI server."""
+    web = DumclawWeb(host=host, port=port)
+    if agent:
+        web.set_agent(agent)
+    web.run()
+
+
+if __name__ == "__main__":
+    start_web()

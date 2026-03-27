@@ -523,6 +523,114 @@ class Nip46Signer:
         
         return await self.sign_event(event)
     
+    async def call_method(self, method: str, params: List = None) -> Dict:
+        """
+        Call a custom NIP-46 method.
+        
+        Args:
+            method: Method name (e.g., "get_encryption_key")
+            params: List of parameters for the method
+            
+        Returns:
+            Response dict with "result" or "error"
+        """
+        if not self._connected:
+            raise RuntimeError("Not connected - call connect_uri() or reconnect() first")
+        
+        params = params or []
+        response = await self._send_request(method, params)
+        
+        if "error" in response:
+            raise RuntimeError(f"{method} failed: {response.get('error')}")
+        
+        return response
+    
+    async def get_encryption_key(self) -> str:
+        """
+        Get the memory encryption key from the bunker.
+        
+        Returns:
+            Base64-encoded encryption key (256-bit)
+        """
+        response = await self.call_method("get_encryption_key", [])
+        
+        if response.get("result"):
+            return response["result"]
+        
+        raise RuntimeError("No encryption key found in bunker")
+    
+    async def set_encryption_key(self, key: str = None) -> bool:
+        """
+        Set or generate the memory encryption key in the bunker.
+        
+        Args:
+            key: Optional key to store (base64-encoded). 
+                 If None, generates a new 256-bit key.
+            
+        Returns:
+            True if key was set successfully
+        """
+        if key is None:
+            import os
+            key_bytes = os.urandom(32)
+            import base64
+            key = base64.b64encode(key_bytes).decode()
+        
+        response = await self.call_method("set_encryption_key", [key])
+        
+        return response.get("result") == "ok"
+    
+    async def setup_key_in_bunker(self) -> str:
+        """
+        Initialize the encryption key in the bunker for the first time.
+        
+        This generates a new 256-bit key and stores it in the bunker.
+        The bunker is responsible for keeping this key secure.
+        
+        Returns:
+            The encryption key (base64-encoded)
+        """
+        import os
+        import base64
+        
+        key_bytes = os.urandom(32)
+        key = base64.b64encode(key_bytes).decode()
+        
+        response = await self.call_method("setup_key_in_bunker", [key])
+        
+        if response.get("result") == "ok":
+            return key
+        
+        raise RuntimeError(f"setup_key_in_bunker failed: {response.get('error')}")
+    
+    async def has_encryption_key(self) -> bool:
+        """
+        Check if the bunker has an encryption key stored.
+        
+        Returns:
+            True if key exists
+        """
+        try:
+            await self.get_encryption_key()
+            return True
+        except:
+            return False
+    
+    async def ensure_encryption_key(self) -> str:
+        """
+        Ensure an encryption key exists in the bunker.
+        
+        If no key exists, generates and stores a new one.
+        
+        Returns:
+            The encryption key
+        """
+        try:
+            return await self.get_encryption_key()
+        except:
+            await self.set_encryption_key()
+            return await self.get_encryption_key()
+    
     async def _send_request(self, method: str, params: List) -> Dict:
         """Send a NIP-46 request to all relays and wait for response."""
         import websockets
