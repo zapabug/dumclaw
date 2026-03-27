@@ -11,7 +11,7 @@ import os
 
 DEFAULT_CONFIG = {
     "agent": {
-        "name": "Dumclaw",
+        "name": "Gerald",
         "npub": None,
         "nsec": None,
         "persona": "grumpy",

@@ -1,5 +1,5 @@
 """Dumclaw setup module."""
 
-from dumclaw.setup.flow import SetupFlow, display_qr_image, generate_uri_display
+from dumclaw.setup.flow import SetupFlow, generate_ascii_qr
 
-__all__ = ["SetupFlow", "display_qr_image", "generate_uri_display"]
+__all__ = ["SetupFlow", "generate_ascii_qr"]
