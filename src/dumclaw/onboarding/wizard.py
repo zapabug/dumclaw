@@ -8,6 +8,12 @@ import os
 from pathlib import Path
 from typing import Optional
 
+try:
+    from simple_term_menu import TerminalMenu
+    HAS_MODERN_MENU = True
+except ImportError:
+    HAS_MODERN_MENU = False
+
 # ANSI colors
 GREEN = "\033[92m"
 YELLOW = "\033[93m"
@@ -36,7 +42,26 @@ def input_with_default(prompt: str, default: str) -> str:
     return value if value else default
 
 def confirm(prompt: str, default: bool = False) -> bool:
-    """Ask for confirmation."""
+    """Ask for confirmation with modern menu when possible."""
+    if HAS_MODERN_MENU:
+        try:
+            options = ["Yes", "No"] if default else ["No", "Yes"]
+            menu = TerminalMenu(
+                options,
+                title=prompt,
+                menu_cursor="→ ",
+                menu_cursor_style=("fg_green", "bold"),
+                menu_highlight_style=("fg_yellow", "bold"),
+                cycle_cursor=True,
+                clear_screen=False,
+            )
+            idx = menu.show()
+            if idx is None:
+                return default
+            return idx == 0 if default else idx == 1
+        except Exception:
+            pass
+
     suffix = " [Y/n]" if default else " [y/N]"
     while True:
         response = get_input(f"{prompt}{suffix}: ").strip().lower()
@@ -49,7 +74,26 @@ def confirm(prompt: str, default: bool = False) -> bool:
         print(f"{YELLOW}Please answer y or n{RESET}")
 
 def select_option(prompt: str, options: list, default: int = 0) -> int:
-    """Let user select from options."""
+    """Modern arrow-key menu on Linux."""
+    if HAS_MODERN_MENU:
+        try:
+            menu = TerminalMenu(
+                options,
+                title=prompt,
+                menu_cursor="→ ",
+                menu_cursor_style=("fg_green", "bold"),
+                menu_highlight_style=("fg_yellow", "bold"),
+                cycle_cursor=True,
+                clear_screen=False,
+                initial_index=default,
+            )
+            idx = menu.show()
+            if idx is not None:
+                return idx
+            return default
+        except Exception:
+            pass
+
     print(f"\n{prompt}")
     for i, option in enumerate(options):
         marker = ">" if i == default else " "
@@ -57,7 +101,7 @@ def select_option(prompt: str, options: list, default: int = 0) -> int:
     
     while True:
         try:
-            response = get_input("\nSelect option: ").strip()
+            response = get_input("\nSelect option (number): ").strip()
             if not response:
                 return default
             idx = int(response) - 1
@@ -65,7 +109,7 @@ def select_option(prompt: str, options: list, default: int = 0) -> int:
                 return idx
         except ValueError:
             pass
-        print(f"{YELLOW}Invalid selection{RESET}")
+        print(f"{YELLOW}Invalid selection. Enter a number.{RESET}")
 
 def print_banner():
     print(f"""

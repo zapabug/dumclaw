@@ -1,0 +1,68 @@
+DUMCLAW Web UI - Visual Layout
+┌─────────────────────────────────────────────────────────────────┐
+│  HEADER                                                         │
+│  ═══════════════════════════════════════════════════════════════ │
+│  DUMCLAW                                         LOCAL AI v2.0  │
+└─────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────┐
+│  STATUS BAR                                                      │
+│  ● LISTENING  │  TIER: DUM  │  UP: 0h 0m 0s                  │
+└─────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────┐
+│  MAIN GRID                                                       │
+│  ┌─────────────────┐ ┌──────┐ ┌─────────────────┐              │
+│  │ SYSTEM MONITOR  │ │TIER  │ │ RELAY STATUS    │              │
+│  │ [CPU/RAM GRAPH] │ │SLIDER│ │ ○ primal.net    │              │
+│  │ RAM: --% CPU: --│ │ DUM  │ │ ○ nip17.com    │              │
+│  │ LLM: --        │ │AGENT │ │ ○ snort.social  │              │
+│  └─────────────────┘ │ PRO  │ └─────────────────┘              │
+│  │                                                        │
+│  ├──────────────────────────────────────────────────────────┤
+│  │ SYSTEM OVERVIEW                                          │
+│  │ ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐       │
+│  │ │ Model ▼  │ │ Memory   │ │ Skills   │ │ Npub     │       │
+│  │ │ qwen2:1b │ │    0     │ │    2     │ │ abc123...│       │
+│  │ └──────────┘ └──────────┘ └──────────┘ └──────────┘       │
+│  ├──────────────────────────────────────────────────────────┤
+│  │ CONVERSATION                                             │
+│  │ ┌─────────────────────────────────────────────────────┐  │
+│  │ │ [messages appear here]                               │  │
+│  │ │                                                      │  │
+│  │ └─────────────────────────────────────────────────────┘  │
+│  │ [input field]                                    [SEND] │
+│  ├──────────────────────────────────────────────────────────┤
+│  │ CRON JOBS                                                │
+│  │ ○ Daily Check-in (0 9 * * *)  [toggle]                  │
+│  │ ○ Memory Sync (*/15 * * * *)  [toggle]                   │
+│  └──────────────────────────────────────────────────────────┘
+└─────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────┐
+│  MODALS (overlay)                                               │
+│  ┌──────────────────────────────────────────────────────────┐  │
+│  │ SETTINGS MODAL                                           │  │
+│  │ [General] [Relays] [NIP46] [Privacy] [Skills] [Logs]    │  │
+│  │                                                          │  │
+│  │  Signing Mode: Bot Keys                                  │  │
+│  │  Bunker URI: [bunker://...]                              │  │
+│  │  Shield: [toggle]  Cloud Escalation: [toggle]           │  │
+│  └──────────────────────────────────────────────────────────┘  │
+│                                                                  │
+│  ┌──────────────────────────────────────────────────────────┐  │
+│  │ SETUP/BUNKER MODAL (initial setup only)                  │  │
+│  │  Step 1: Name your assistant                            │  │
+│  │  Step 2: Choose persona                                 │  │
+│  │  Step 3: Nostr setup                                    │  │
+│  └──────────────────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────────┘
+API Endpoints
+GET  /api/status          → Current status
+GET  /api/models          → Available Ollama models
+POST /api/models/switch   → Switch model (⚠️ BROKEN - "agent not initialized")
+POST /api/message         → Send message to LLM
+POST /api/tier            → Set tier (DUM/AGENT/PRO)
+GET  /api/relays          → Relay status
+GET  /api/startup         → Startup sequence status
+GET  /api/system-stats    → CPU/RAM stats
+GET  /api/conversation    → Message history
+GET  /api/cron-jobs       → Scheduled jobs
+WS   /ws                  → Real-time updates
