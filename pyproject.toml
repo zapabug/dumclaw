@@ -8,7 +8,7 @@ version = "2.0.0"
 description = "Local-first AI agent platform"
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.11"
+requires-python = ">=3.10"
 authors = [
     { name = "Dumclaw Team" }
 ]
