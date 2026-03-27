@@ -77,10 +77,12 @@ Layer 4: Identity & Values (who is this person)
 - [x] `setup/flow.py` - SetupFlow class for QR code generation
 - [x] QR code display in web UI modal
 - [x] `/api/setup/qr` - Generate connection URI
+- [x] `/api/setup/qr.png` - QR code as PNG image
 - [x] `/api/setup/wait` - Wait for bunker connection
 - [x] `/api/setup/complete` - Initialize encryption key
 - [x] WebSocket listener for bunker connection
 - [x] "Connect Bunker" button in System Overview
+- [x] `dumclaw bunker connect` - CLI command with ASCII QR
 - [x] Memory count in System Overview
 - [x] Encryption status indicator (🔒 Bunker / 🔒 Local / ⚠ Unlocked)
 - [x] Memory search bar in Conversation panel
