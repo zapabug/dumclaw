@@ -36,9 +36,8 @@ class SetupState:
     def __post_init__(self):
         if self.relays is None:
             self.relays = [
+                "wss://nip17.com",
                 "wss://relay.primal.net",
-                "wss://relay.snort.social",
-                "wss://nos.lol",
             ]
 
 
@@ -62,9 +61,12 @@ class SetupFlow:
         self._listeners: list = []
         self._connection_task: Optional[asyncio.Task] = None
         
-    def generate_qr_data(self) -> dict:
+    def generate_qr_data(self, relays: list = None) -> dict:
         """
         Generate data for QR code display.
+        
+        Args:
+            relays: Optional list of relay URLs. Defaults to SetupState defaults.
         
         Returns dict with:
         - uri: The nostrconnect:// URI
@@ -82,18 +84,23 @@ class SetupFlow:
         secret_bytes = os.urandom(32)
         secret = base64.b64encode(secret_bytes).decode()
         
-        # Build relay params
-        relay_params = "&".join([f"relay={r}" for r in self.state.relays])
-        
-        # Build URI
-        uri = f"nostrconnect://{client_pk}?{relay_params}&secret={secret}&name=Dumclaw"
-        
-        # Save state
+        # Create state FIRST with provided relays or defaults
         self.state = SetupState(
             secret=secret,
             client_pubkey=client_pk,
             status="waiting"
         )
+        
+        # Override relays if provided
+        if relays:
+            self.state.relays = relays
+        
+        # Now safe to use self.state.relays
+        relay_params = "&".join([f"relay={r}" for r in self.state.relays])
+        
+        # Build URI
+        uri = f"nostrconnect://{client_pk}?{relay_params}&secret={secret}&name=Dumclaw"
+        
         self._save_state()
         
         return {
@@ -289,36 +296,72 @@ class SetupFlow:
         self.keys = None
 
 
-def generate_ascii_qr(uri: str) -> str:
-    """Generate ASCII QR code for terminal display."""
-    try:
-        import qrcode
-    except ImportError:
-        return "Install qrcode: pip install qrcode[pil]"
+def generate_qr_image(uri: str) -> bytes:
+    """Generate PNG QR code image."""
+    import qrcode
+    from io import BytesIO
     
     qr = qrcode.QRCode(
-        version=1,
-        error_correction=qrcode.constants.ERROR_CORRECT_L,
+        version=3,
+        error_correction=qrcode.constants.ERROR_CORRECT_M,
         box_size=4,
         border=2,
     )
     qr.add_data(uri)
     qr.make(fit=True)
     
-    lines = ["\n" + "=" * 50]
-    lines.append("  SCAN THIS QR CODE WITH YOUR NIP-46 BUNKER")
-    lines.append("=" * 50 + "\n")
+    img = qr.make_image(fill_color="black", back_color="white")
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def display_qr_image(uri: str) -> str:
+    """Display QR code in terminal. Returns status message."""
+    try:
+        png_data = generate_qr_image(uri)
+        
+        import subprocess
+        result = subprocess.run(
+            ["img2sixel"],
+            input=png_data,
+            capture_output=True
+        )
+        if result.returncode == 0:
+            return result.stdout.decode()
+    except Exception:
+        pass
     
-    for row in qr.modules:
-        line = ""
-        for cell in row:
-            line += "██" if cell else "  "
-        lines.append(line)
+    try:
+        import subprocess
+        result = subprocess.run(
+            ["convert", "-", "sixel:-"],
+            input=png_data,
+            capture_output=True
+        )
+        if result.returncode == 0:
+            return result.stdout.decode()
+    except Exception:
+        pass
     
-    lines.append("\n" + "-" * 50)
-    lines.append("  OR COPY THIS URI:")
-    lines.append("-" * 50)
-    lines.append(uri)
-    lines.append("-" * 50 + "\n")
+    qr_file = Path.home() / ".dumclaw" / "connect_qr.png"
+    qr_file.parent.mkdir(parents=True, exist_ok=True)
+    with open(qr_file, "wb") as f:
+        f.write(png_data)
+    return f"QR saved to: {qr_file}\nOpen this file on your phone to scan."
+
+
+def generate_uri_display(uri: str) -> str:
+    """Generate compact URI display without QR (copy-paste focused)."""
+    lines = []
+    lines.append("\n" + "─" * 60)
+    lines.append("  COPY THIS LINK TO BUNKER:")
+    lines.append("─" * 60)
+    
+    chunk_size = 70
+    for i in range(0, len(uri), chunk_size):
+        lines.append(uri[i:i+chunk_size])
+    
+    lines.append("─" * 60 + "\n")
     
     return "\n".join(lines)

@@ -247,6 +247,65 @@ Bunker connection via QR code:
 └─────────────────────────────────────────────────────────────┘
 ```
 
+### Wizard Flow (Simplified - 3 Steps)
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                      WIZARD (3 steps)                        │
+│                                                              │
+│   Step 1: Name your assistant                                │
+│            - Skip = "Dumclaw"                               │
+│                                                              │
+│   Step 2: Persona                                          │
+│            - [1] Professional (DEFAULT)                      │
+│            - [2] Friendly                                   │
+│            - [3] Grumpy (Gerald style)                      │
+│                                                              │
+│   Step 3: Nostr Setup                                      │
+│            - [1] Connect bunker (RECOMMENDED)               │
+│              ├── Configure relays (defaults provided)       │
+│              └── QR code OR Paste URI                       │
+│            - [2] Paste nsec                                 │
+│            - [3] Skip (generate keys + Web UI only)         │
+│                                                              │
+│   Everything else (Model, Privacy) → Set in browser        │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**Key Points:**
+- Professional persona is DEFAULT (Gerald/Grumpy might be too hardcore)
+- Nostr is NOT a question - it's three direct choices
+- Bunker is most recommended for identity + encryption
+- Relays configurable for bunker connection
+- Model/Privacy configured in browser UI
+
+**Nostr Setup (Optional - Step 2):**
+```
+┌─────────────────────────────────────────────────────────────┐
+│                  NOSTR (optional, built-in)                   │
+│                                                              │
+│   User asks: "How should Dumclaw communicate?"              │
+│                                                              │
+│   ┌─────────────┐    ┌─────────────┐    ┌─────────────┐    │
+│   │   Web UI    │    │   Bunker    │    │   Keys      │    │
+│   │   Only      │    │  (NIP-46)   │    │  (NIP-19)   │    │
+│   └─────────────┘    └─────────────┘    └─────────────┘    │
+│         │                  │                  │             │
+│         ▼                  ▼                  ▼             │
+│   Local only,         Bunker provides      Generate keys    │
+│   no network          identity + keys       but may not      │
+│                       + encryption          be used if       │
+│                                              bunker added    │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**Key Points:**
+- Dumclaw ALWAYS generates keys (for UUID/addressing)
+- Keys MIGHT NOT be used if bunker is connected
+- User can recover keys later via export
+- Nostr is optional - Dumclaw works with just Web UI
+- Bunker provides identity + encryption for memories
+
 ### Setup API Endpoints
 
 ```
