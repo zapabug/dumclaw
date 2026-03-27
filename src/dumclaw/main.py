@@ -11,25 +11,6 @@ from pathlib import Path
 
 VERSION = "2.0.0"
 
-def setup_interactive_stdin():
-    """
-    Ensure stdin is a proper TTY for interactive prompts.
-    Reopens stdin from /dev/tty if stdin is not a TTY.
-    This prevents issues when commands are piped via curl | sh or similar.
-    """
-    if not sys.stdin.isatty():
-        try:
-            sys.stdin = open("/dev/tty", "r")
-            return True
-        except (OSError, IOError):
-            print("Warning: No TTY detected. Interactive prompts may not work correctly.")
-            print("If prompts seem to skip, try running in a proper terminal.")
-            return False
-    return True
-
-# Ensure interactive stdin before any prompts
-setup_interactive_stdin()
-
 def main():
     parser = argparse.ArgumentParser(
         prog="dumclaw",

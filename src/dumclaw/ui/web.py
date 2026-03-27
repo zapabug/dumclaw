@@ -208,10 +208,10 @@ class DumclawWeb:
             model = data.get("model")
             if not model:
                 return {"success": False, "error": "No model specified"}
-            success, error = self._switch_model(model)
+            success = self._switch_model(model)
             if success:
                 return {"success": True, "model": model}
-            return {"success": False, "error": f"Failed to switch model: {error}"}
+            return {"success": False, "error": "Failed to switch model"}
         
         @self.app.get("/api/conversation")
         async def get_conversation():
@@ -531,16 +531,18 @@ Balance privacy with capability.""",
                 "error": str(e),
             }
     
-    def _switch_model(self, model: str) -> tuple[bool, str]:
-        """Just save model preference - return success immediately."""
+    def _switch_model(self, model: str) -> bool:
+        """Switch the active model."""
         try:
-            from dumclaw.config import Config
-            config = Config.load()
-            config.set("llm.model", model)
-            config.save()
-            return True, ""
-        except Exception as e:
-            return False, str(e)
+            if self.agent and self.agent.config:
+                self.agent.config.set("llm.model", model)
+                self.agent.config.save()
+                if self.agent.llm_client:
+                    self.agent.llm_client = None  # Reset client
+                return True
+            return False
+        except Exception:
+            return False
     
     def _get_npub_short(self) -> str:
         """Get shortened npub."""
@@ -2144,8 +2146,6 @@ Balance privacy with capability.""",
             btn.textContent = conv.classList.contains('collapsed') ? '▶' : '▼';
         }});
         
-        let startupCompleteShown = false;
-        
         function updateStartup(items) {{
             // Find the running step (current action)
             const runningItem = items.find(item => item.status === 'running');
@@ -2153,11 +2153,10 @@ Balance privacy with capability.""",
             if (runningItem) {{
                 statusDot.className = 'startup-dot running';
                 statusText.textContent = runningItem.name;
-            }} else if (!startupCompleteShown) {{
-                // Check if startup is complete - only trigger once
+            }} else {{
+                // Check if startup is complete
                 const allDone = items.every(item => item.status === 'done');
                 if (allDone) {{
-                    startupCompleteShown = true;
                     statusDot.className = 'startup-dot done';
                     statusText.textContent = 'All systems ready';
                     // Return to listening after a short delay

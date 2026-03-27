@@ -3,21 +3,16 @@
 # Dumclaw v2 Installer
 # Local-first AI agent platform
 #
-# Single-line install (public repo):
+# Usage:
 #   curl -sSL https://raw.githubusercontent.com/dumclaw/dumclaw/main/install.sh | sh
-#
-# Or with pip install directly:
-#   pip install git+https://github.com/dumclaw/dumclaw
+#   curl -sSL https://raw.githubusercontent.com/dumclaw/dumclaw/main/install.sh | sh -s -- --help
 #
 set -e
 
 VERSION="2.0.0"
 INSTALL_DIR="${HOME}/.dumclaw"
 BIN_DIR="${HOME}/.local/bin"
-PYTHON_MIN="3.11"
-
-GITHUB_REPO="dumclaw/dumclaw"
-GITHUB_BRANCH="main"
+PYTHON_MIN="3.10"
 
 # Colors
 RED='\033[0;31m'
@@ -45,15 +40,12 @@ Options:
     --uninstall        Uninstall Dumclaw
     --help             Show this help message
 
-Single-line install (public repo):
-    curl -sSL https://raw.githubusercontent.com/dumclaw/dumclaw/main/install.sh | sh
-
-Or use pip directly:
-    pip install git+https://github.com/dumclaw/dumclaw
-
 Examples:
     # Default installation
     curl -sSL https://.../install.sh | sh
+
+    # Install to custom directory
+    curl -sSL https://.../install.sh | sh -s -- --dir /opt/dumclaw
 
     # Skip Ollama (if already installed)
     curl -sSL https://.../install.sh | sh -s -- --no-ollama
@@ -176,38 +168,28 @@ install_ollama() {
 install_dumclaw() {
     log_info "Installing Dumclaw..."
 
-    # Get script directory (works for both local and piped install)
-    if [ -f "${BASH_SOURCE[0]}" ] && [ "$(dirname "${BASH_SOURCE[0]}")" != "." ]; then
-        SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    else
-        SCRIPT_DIR="$INSTALL_DIR"
-    fi
+    # Get script directory
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-    # Copy source files if available locally
+    # Copy source files
     if [ -d "$SCRIPT_DIR/src" ]; then
         cp -r "$SCRIPT_DIR/src" "$INSTALL_DIR/"
         log_success "Source files copied"
     else
         # Download from GitHub
-        log_info "Downloading from GitHub..."
+        log_info "Downloading Dumclaw..."
         TEMP_DIR=$(mktemp -d)
-        
-        git clone --depth 1 -b "$GITHUB_BRANCH" "https://github.com/${GITHUB_REPO}.git" "$TEMP_DIR" 2>/dev/null || {
+        git clone --depth 1 https://github.com/dumclaw/dumclaw "$TEMP_DIR" 2>/dev/null || {
             log_error "Failed to download Dumclaw"
             rm -rf "$TEMP_DIR"
             exit 1
         }
-        mkdir -p "$INSTALL_DIR/src"
-        cp -r "$TEMP_DIR/src/dumclaw" "$INSTALL_DIR/src/"
+        cp -r "$TEMP_DIR/src" "$INSTALL_DIR/"
         rm -rf "$TEMP_DIR"
         log_success "Downloaded and installed"
     fi
 
-    # Create __init__.py for package
-    touch "$INSTALL_DIR/src/dumclaw/__init__.py"
-    touch "$INSTALL_DIR/src/dumclaw.egg-info"
-
-    # Verify installation
+    # Create Python package
     PYTHONPATH="$INSTALL_DIR/src" $PYTHON_CMD -c "import dumclaw" 2>/dev/null && {
         log_success "Package installed"
     } || {
@@ -259,20 +241,19 @@ EOF
 create_entrypoint() {
     log_info "Creating entry point..."
 
-    mkdir -p "$BIN_DIR"
-
     cat > "$BIN_DIR/dumclaw" << 'DUMCLAW_SCRIPT'
 #!/usr/bin/env bash
 # Dumclaw CLI entry point
 
 DIR="${HOME}/.dumclaw"
-export PYTHONPATH="${DIR}/src:${PYTHONPATH}"
+export PYTHONPATH="${DIR}/src"
 
 if [ ! -d "$DIR/src" ]; then
     echo "Error: Dumclaw not installed. Run installer first."
     exit 1
 fi
 
+cd "$DIR"
 python3 -m dumclaw.main "$@"
 DUMCLAW_SCRIPT
 
@@ -303,23 +284,15 @@ print_summary() {
     echo -e "${GREEN}  Dumclaw v$VERSION Installation Complete!${NC}"
     echo -e "${GREEN}========================================${NC}"
     echo ""
+    echo "Installation directory: $INSTALL_DIR"
     echo "Binary location: $BIN_DIR/dumclaw"
     echo ""
-    echo -e "${BOLD}Run these commands:${NC}"
-    echo ""
-    echo "  1. Add to PATH:"
-    echo -e "     ${GREEN}export PATH=\"\$HOME/.local/bin:\$PATH\"${NC}"
-    echo ""
-    echo "  2. Initialize Dumclaw:"
-    echo -e "     ${GREEN}dumclaw init${NC}"
-    echo ""
-    echo "  3. Start Dumclaw:"
-    echo -e "     ${GREEN}dumclaw start${NC}"
+    echo "Next steps:"
+    echo "  1. Add to PATH: export PATH=\"\$HOME/.local/bin:\$PATH\""
+    echo "  2. Initialize:  dumclaw init"
+    echo "  3. Start:       dumclaw start"
     echo ""
     echo "For help: dumclaw --help"
-    echo ""
-    echo -e "${YELLOW}Tip:${NC} Add the PATH export to ~/.bashrc to make it permanent:"
-    echo "  echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.bashrc"
     echo ""
 }
 
@@ -332,10 +305,6 @@ while [[ $# -gt 0 ]]; do
             ;;
         --python)
             PYTHON="$2"
-            shift 2
-            ;;
-        --base-url)
-            export DUMCLAW_BASE_URL="$2"
             shift 2
             ;;
         --no-ollama)
