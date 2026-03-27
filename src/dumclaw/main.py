@@ -76,6 +76,10 @@ def main():
     signer_reset = signer_subparsers.add_parser("reset", help="Reset signer connection")
     signer_reset.add_argument("--save", "-s", help="State file to remove (default: nip46_state.json)")
     
+    # bunker command (QR code setup flow)
+    bunker_parser = subparsers.add_parser("bunker", help="Bunker setup via QR code")
+    bunker_parser.add_argument("--action", "-a", choices=["connect", "status", "reset"], default="connect", help="Bunker action")
+    
     args = parser.parse_args()
     
     cmd = args.subcommand
@@ -189,6 +193,82 @@ def main():
     elif cmd == "shell":
         from dumclaw.ui.shell import start_shell
         start_shell()
+    elif cmd == "bunker":
+        from dumclaw.setup.flow import SetupFlow, generate_ascii_qr
+        from dumclaw.config import Config
+        import asyncio
+        
+        setup = SetupFlow()
+        config = Config.load()
+        
+        if args.action == "status":
+            if setup._load_state():
+                if setup.state.status == "connected":
+                    print(f"✓ Bunker connected")
+                    print(f"  Bunker pubkey: {setup.state.bunker_pubkey}")
+                else:
+                    print(f"○ Setup in progress (status: {setup.state.status})")
+            else:
+                print(f"○ No bunker configured")
+                print("  Run 'dumclaw bunker connect' to set up")
+        
+        elif args.action == "reset":
+            setup.clear()
+            print("✓ Bunker setup cleared")
+        
+        elif args.action == "connect":
+            print("Generating connection QR code...")
+            qr_data = setup.generate_qr_data()
+            uri = qr_data["uri"]
+            
+            print(generate_ascii_qr(uri))
+            
+            print("\nWaiting for bunker to connect...")
+            print("(Make sure your bunker app is open and connected to the same relays)\n")
+            
+            def progress_cb(status, message):
+                if status == "waiting":
+                    print(f"  {message}")
+                elif status == "error":
+                    print(f"  Error: {message}")
+            
+            try:
+                bunker_pk = asyncio.run(setup.wait_for_connection(
+                    timeout=120,
+                    progress_callback=progress_cb
+                ))
+                
+                print(f"\n✓ Connected to bunker!")
+                print(f"  Bunker pubkey: {bunker_pk}")
+                
+                # Now initialize the encryption key
+                print("\nInitializing encryption key in bunker...")
+                from dumclaw.network.nip46 import Nip46Signer
+                
+                signer = Nip46Signer()
+                signer._keys = setup.keys
+                signer._remote_pubkey = bunker_pk
+                signer._connected = True
+                signer.relays = setup.state.relays
+                
+                key = asyncio.run(signer.set_encryption_key())
+                
+                signer.save(str(setup.state_dir / "nip46_connection.json"))
+                
+                # Update config
+                config.set("signing.mode", "nip46")
+                config.set("signing.nip46_state", str(setup.state_dir / "nip46_connection.json"))
+                config.save()
+                
+                print(f"\n✓ Encryption key initialized!")
+                print(f"\nBunker setup complete!")
+                
+            except TimeoutError:
+                print("\n✗ Connection timeout")
+                print("  Make sure your bunker app is connected and try again")
+            except Exception as e:
+                print(f"\n✗ Error: {e}")
+    
     else:
         print_banner()
         print("Usage: dumclaw <command> [options]")
@@ -202,6 +282,7 @@ def main():
         print("  skills     Manage skills")
         print("  memory     Memory management")
         print("  signer     NIP-46 remote signer management")
+        print("  bunker     Bunker setup via QR code")
         print("  web        Start web interface")
         print("  shell      Start interactive shell")
         print()
