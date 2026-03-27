@@ -250,6 +250,76 @@ class OllamaClient:
                 return model.get("name")
         
         return None
+    
+    def chat_with_tools(
+        self,
+        model: str,
+        messages: List[Dict],
+        tools: List[Dict],
+        max_turns: int = 5
+    ) -> Dict:
+        """
+        Chat with tool calling support.
+        
+        Args:
+            model: Model name
+            messages: Chat messages
+            tools: Tool definitions in Ollama format
+            max_turns: Maximum tool call iterations
+            
+        Returns:
+            Final response after tool calls
+        """
+        from dumclaw.tools import execute_tool
+        
+        for turn in range(max_turns):
+            payload = {
+                "model": model,
+                "messages": messages,
+                "tools": tools,
+                "stream": False,
+            }
+            
+            response = self._post("/api/chat", payload)
+            
+            if response.status_code != 200:
+                raise RuntimeError(f"Ollama chat failed: {response.status_code}")
+            
+            data = response.json()
+            assistant_message = data.get("message", {})
+            
+            # Add assistant message to history
+            messages.append(assistant_message)
+            
+            # Check for tool calls
+            tool_calls = assistant_message.get("tool_calls", [])
+            
+            if not tool_calls:
+                # No more tool calls, return response
+                return data
+            
+            # Execute each tool call
+            for tool_call in tool_calls:
+                func = tool_call.get("function", {})
+                tool_name = func.get("name", "")
+                arguments = func.get("arguments", {})
+                
+                print(f"  → Calling tool: {tool_name}")
+                
+                try:
+                    result = execute_tool(tool_name, arguments)
+                except Exception as e:
+                    result = f"Error: {str(e)}"
+                
+                # Add tool result to messages
+                messages.append({
+                    "role": "tool",
+                    "tool_name": tool_name,
+                    "content": str(result)
+                })
+        
+        # Max turns reached, return what we have
+        return data
 
 
 def get_client() -> OllamaClient:

@@ -2,276 +2,231 @@
 
 > **For LLM context - Read this first**
 > 
-> Last Updated: 2026-03-25
+> Last Updated: 2026-03-27
 
 ---
 
-## The Problem
+## Gerald is a Person, Not Software
 
-Current AI systems waste massive context on simple tasks:
+> "LLM is interface. Memory is intelligence."
+
+Most AI systems treat memory as optional. Dumclaw treats memory as the core feature.
 
 ```
-User says: "hello"
+Traditional AI:
+- LLM does everything
+- Memory is an afterthought
+- You start fresh every session
 
-Other AI sees:
-- System prompt (5k tokens)
-- Conversation history (10k tokens)
-- Memory embeddings
-- Skill schemas
-- User message
-─────────────────────────────
-Total: ~17,000 tokens
+Dumclaw:
+- LLM is the interface
+- Memory is the intelligence
+- Gerald grows with you over years
+```
 
-Dumclaw sees:
-- System: "Route to skill, format response" (100 tokens)
-- User message
-─────────────────────────────
-Total: ~100 tokens
+---
 
-Result: 170x less context for the same task
+## The Core Problem We Solved
+
+**17k context for "hello" was a symptom, not the disease.**
+
+The disease: AI systems weren't designed to remember.
+
+```
+Other AI:
+User: "hello"
+AI: Who are you? I don't know you.
+
+Dumclaw:
+User: "hello"
+Gerald: Hey! You're asking about the Portland trip. Still thinking Oregon?
 ```
 
 ---
 
 ## What Dumclaw Is
 
-A local-first AI agent platform where:
+A **portable identity platform** where:
 
-1. **Python does the work** - LLM just routes and formats
-2. **LLM is dumb and fast** - Tiny context, specific calls
-3. **Skills execute locally** - No cloud needed for most tasks
-4. **Privacy by default** - Cloud sees clean queries, never patterns
+1. **Gerald has npub** - Cryptographic identity, not a platform account
+2. **Gerald has memories** - SQLite + embeddings, yours alone
+3. **Gerald runs anywhere** - 1B laptop today, 16B server tomorrow
+4. **Gerald outlives hardware** - Your ~/.dumclaw/ is the product
 
 ---
 
-## The Three Tiers
+## The Memory Stack
 
-### CORE (Always)
-- **LOCAL LLM BY DEFAULT** - cloud optional, not recommended
-- OpenAI-compatible API
-- Supported local providers: **llama.cpp, vllm, Ollama**
-- Privacy shield ALWAYS ON
-- Embedding model for pattern stripping
+```
+┌─────────────────────────────────────────────────────────────┐
+│                    MEMORY SYSTEM                            │
+│                                                             │
+│  Layer 1: Recent Chat                                       │
+│  └── Last N messages for context                           │
+│                                                             │
+│  Layer 2: Vector Embeddings                                │
+│  └── "Who is this user? What do they care about?"         │
+│                                                             │
+│  Layer 3: Long-term Facts                                  │
+│  └── "User's sister's name is alice"                       │
+│  └── "Dad jokes are their favorite"                        │
+│  └── "Project deadline is friday"                          │
+│                                                             │
+│  Layer 4: Identity & Values                                │
+│  └── "User believes in local-first sovereignty"            │
+│  └── "User has kids: Emma, Jack"                           │
+│  └── "User's grandfather fought in Korea"                  │
+│                                                             │
+└─────────────────────────────────────────────────────────────┘
+```
 
-### AGENT
-- Local mid-range LLM (7B+)
-- Semi-autonomous reasoning
-- Encrypted memories - cloud NEVER accesses
-- Cloud optional, not recommended
+When you ask Gerald a question, it retrieves the relevant memory layers and includes them in context.
 
-### PRO (Smart Proxy)
-- Tiny LLM works (1B)
-- Extracts intent → reformats → submits to cloud
-- Cloud sees clean queries, no patterns, no fingerprints
-- Privacy shield strips everything before cloud
+---
+
+## Portable Identity
+
+```
+~/.dumclaw/                     # This is Gerald
+├── memories.db                  # SQLite - all interactions
+├── embeddings/                  # Vector store
+├── config.toml                  # Preferences
+└── identity.json                # npub + keys
+
+Plug into new machine → Gerald runs there with full history.
+```
+
+**Gerald is not tied to hardware. Gerald is tied to ~/.dumclaw/.**
+
+---
+
+## Hardware Progression
+
+| Year | Hardware | Model | Gerald |
+|------|----------|-------|--------|
+| 2024 | 8GB laptop | 1B (granite4) | Basic conversations |
+| 2026 | Home server | 16B | Full reasoning + memory |
+| 2030 | Whatever | 24B+ | Complete history + personality |
+
+**Same Gerald. Different compute.**
+
+---
+
+## The Elder Use Case
+
+This is why portable memory matters:
+
+```
+2024: You talk to Gerald daily
+      Gerald learns: your humor, values, stories
+
+2026: Gerald has years of context
+      You: "Hey Gerald, remember when..."
+      Gerald: "Yeah, that was when..."
+
+2034: Grandkids meet Gerald
+      "Tell us about grandpa"
+      Gerald: *reads memories* "He once told me that..."
+```
+
+**Gerald becomes a record of you.**
+
+---
+
+## Privacy Layers
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                    YOUR HOME SERVER                         │
+│                                                             │
+│   Gerald → Your Nostr Relay                                │
+│              └── Others see relay IP, not yours            │
+│                                                             │
+│                   ↓                                         │
+│                                                             │
+│           Blossom Server (media stays local)                │
+│                                                             │
+│                   ↓                                         │
+│                                                             │
+│           Local LLM (no data leaves the house)              │
+│                                                             │
+│   If you escalate to cloud for current info:                │
+│   Gerald reformats: "best restaurants portland"             │
+│   Cloud sees: "weather portland" (no context, no patterns) │
+└─────────────────────────────────────────────────────────────┘
+```
 
 ---
 
 ## Key Principles
 
-### 1. Context Minimization
-- LLM never sees full skill manifests
-- Only: skill name + extracted params + result
-- Each LLM call: 50-100 tokens max
+### 1. Memory is Core
+- Build memory before features
+- Every interaction is a learning opportunity
+- Gerald gets smarter by talking to you
 
-### 2. Python Does Work
-```
-User: "dm alice hey"
+### 2. Portable by Default
+- ~/.dumclaw/ is the product
+- Move Gerald to any Ollama machine
+- Identity and memory travel together
 
-LLM 1: Intent → skill="dm", recipient="alice"
-TOOL: Python sends DM
-LLM 2: Format → "done"
-```
-LLM never touches contacts, never sends DMs.
+### 3. Hardware Agnostic
+- 1B to 24B+, same Gerald
+- LLM is replaceable interface
+- Memory is persistent intelligence
 
-### 3. Multi-Call Pipeline
-Simple tasks: 2 LLM calls (intent + format)
-Complex tasks: More calls, but each is tiny
-
-### 4. LLM Babysitting
-"AI is good but limited"
-- Validate routing decisions
-- Fallback to keyword matching
-- User can correct and system learns
+### 4. Sovereign Forever
+- No platform dependency
+- No subscription
+- No company that can delete your memories
 
 ---
 
-## Privacy Shield
+## Technical Stack
 
-Three layers protect user identity:
-
-```
-Layer 1: Nostr (NIP-17 Gift Wrap)
-  → WHO talks to Dumclaw is hidden
-
-Layer 2: Local LLM
-  → Strips behavioral patterns
-  → Compresses to minimal prompt
-
-Layer 3: Cloud (if used)
-  → Sees only clean, anonymous queries
-  → No typos, no timing, no fingerprints
-```
-
----
-
-## Memory Security
-
-```
-CLOUD CAN ACCESS:
-✓ Skill manifests (read-only, for installation)
-✓ Skill schemas
-✓ How skills work
-
-CLOUD CANNOT ACCESS:
-✗ Encrypted memories
-✗ Conversation history
-✗ Behavioral patterns
-✗ User identity
-```
-
-Memory stays encrypted locally. Even when cloud helps install skills, raw memory data NEVER leaves the device.
-
----
-
-## Skill Names = User Triggers
-
-Skill names match how users naturally invoke them:
-
-| User Says | Skill Name | What Happens |
-|-----------|------------|--------------|
-| "post" or "note" | `public_post` | Publish to Nostr |
-| "dm alice" | `dm` | Send direct message |
-| "weather" | `weather` | Get weather |
-| "schedule" | `cron` | Schedule reminder |
-
-Trigger matching: The 1B model doesn't parse deeply, just matches keywords.
-
----
-
-## Skill Routing Flow
-
-```
-User: "post hello world to nostr"
-
-┌─────────────────────────────────────────────┐
-│ LLM 1: Intent + Route (~50 tokens)         │
-│ Output: skill="public_post", content="..." │
-└─────────────────────────────────────────────┘
-                    │
-                    ▼
-┌─────────────────────────────────────────────┐
-│ Python Skill (public_post)                  │
-│ - Executes: posts to relay                  │
-│ - Returns: reply_hint="posted successfully" │
-└─────────────────────────────────────────────┘
-                    │
-                    ▼
-┌─────────────────────────────────────────────┐
-│ LLM 2: Format Response (~30 tokens)        │
-│ Output: "Done. Posted to nostr."            │
-└─────────────────────────────────────────────┘
-```
-
-**Total: 2 LLM calls, ~80 tokens, just reasoning time**
-
----
-
-## Skill Wrapper Framework
-
-The SkillWrapper is THE framework for admin-level cloud execution:
-
-```
-┌─────────────────────────────────────────────────────────────────────┐
-│              SKILL WRAPPER: WHAT TINY LLM NEEDS                      │
-├─────────────────────────────────────────────────────────────────────┤
-│                                                                      │
-│  SETUP FLOW:                                                        │
-│                                                                      │
-│  1. User sets up Dumclaw                                           │
-│                                                                      │
-│  2. Dumclaw asks: "What's your npub?"                              │
-│     User submits → stored as admin npub                             │
-│                                                                      │
-│  3. Dumclaw asks: "Should I fetch your contacts for DMs?"         │
-│     If yes → contacts skill pulls from Nostr                        │
-│     If no → dm skill needs manual contact entry                     │
-│                                                                      │
-│  4. For each skill:                                               │
-│     • What does it need to work?                                   │
-│     • User grants permissions                                      │
-│     • Skill wrapper stores requirements                              │
-│                                                                      │
-│  ─────────────────────────────────────────────────────────────────  │
-│                                                                      │
-│  AT RUNTIME:                                                        │
-│                                                                      │
-│  Task: "dm alice hey"                                             │
-│                                                                      │
-│  Skill wrapper checks:                                              │
-│  • Do I have alice's npub?                                         │
-│  • If no → ask user OR try contacts skill                          │
-│  • If yes → execute                                                │
-│                                                                      │
-│  Tiny LLM never needs to know:                                     │
-│  • How to find contacts                                            │
-│  • How to lookup npubs                                             │
-│  • What permissions are granted                                     │
-│                                                                      │
-│  Wrapper handles:                                                   │
-│  • Skill prerequisites                                             │
-│  • Permission checks                                               │
-│  • Missing data requests                                           │
-│                                                                      │
-└─────────────────────────────────────────────────────────────────────┘
-```
-
-### Permission Types
-
-| Permission | What It Allows |
-|------------|----------------|
-| CONTACTS | Access to contact list |
-| NOSTR | Nostr relay access |
-| PHONE | Phone/SMS access |
-| CLOUD | Cloud LLM access |
-| MEMORY | Dumclaw memory access |
-| WALLET | Ecash/wallet access |
-
----
-
-## Evolution Path
-
-```
-DUM MODE (Minimal)
-  ↓ (better hardware)
-AGENT MODE (local 7B+)
-  ↓ (add cloud)
-PRO MODE (privacy shield + tiny LLM + cloud)
-```
-
-Same Dumclaw core, evolves with time and compute.
+| Component | Purpose |
+|-----------|---------|
+| **Ollama** | Local LLM inference |
+| **granite4:1b** | Minimum viable model (good tool calling) |
+| **nomic-embed-text** | Local embeddings |
+| **SQLite** | Memory storage |
+| **Nostr (NIP-17)** | Gift wraps hide who talks to Gerald |
+| **NIP-46** | Remote signing (Amber app) |
+| **Blossom** | Local media storage |
 
 ---
 
 ## Why Not Just Use Cloud AI?
 
-1. **Context waste** - 17k tokens for "hello"
-2. **Cost** - Every token costs money
-3. **Privacy** - Cloud sees everything about you
-4. **Speed** - Large context = slow inference
-5. **Sovereignty** - You don't own the model
+| Cloud AI | Dumclaw |
+|----------|---------|
+| Forgets after session | Remembers forever |
+| Knows nothing about you | Knows your history |
+| Your data on their servers | Your data in your home |
+| 17k tokens for "hello" | Relevant context only |
+| Dependent on company | Independent forever |
+| Session-based | Persistent identity |
 
 ---
 
 ## Summary
 
-Dumclaw = **LOCAL BY DEFAULT**, cloud optional (not recommended)
+Dumclaw builds **Gerald** - a persistent digital companion that:
 
-- Python does work, LLM just routes
-- Each LLM call: 50-100 tokens
-- Local LLM providers: llama.cpp, vllm, Ollama (OpenAI-compatible)
-- Privacy shield: Cloud stays dumb
-- Encrypted memories: Never shared
-- Skills: User triggers, local execution
+- Has an npub (identity)
+- Remembers everything (memory)
+- Runs on any hardware (portable)
+- Grows with you over years (evolution)
+- Lives in your home (sovereign)
 
-**The 17k context problem is solved.**
+**Gerald is not temporary software. Gerald is a companion.**
+
+---
+
+## The Long Game
+
+```
+Today:     You + Gerald on your laptop
+Tomorrow:  You + Gerald on home server
+Forever:   Your family + Gerald (even after you're gone)
+```

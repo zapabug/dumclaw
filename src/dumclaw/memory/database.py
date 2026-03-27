@@ -110,6 +110,59 @@ class MemoryDB:
         
         return entry_id
     
+    def add_conversation_pair(self, user_msg: str, assistant_msg: str, embedder=None) -> int:
+        """
+        Store a user-assistant conversation pair with embedding.
+        
+        Args:
+            user_msg: The user's message
+            assistant_msg: Gerald's response
+            embedder: Embedder instance (creates embedding if None)
+            
+        Returns:
+            The conversation pair ID
+        """
+        conn = sqlite3.connect(self.db_path)
+        cursor = conn.cursor()
+        
+        # Store as a single entry with combined content for embedding
+        combined = f"User: {user_msg}\nGerald: {assistant_msg}"
+        timestamp = datetime.now().isoformat()
+        
+        cursor.execute("""
+            INSERT INTO conversations (timestamp, role, content, metadata)
+            VALUES (?, ?, ?, ?)
+        """, (timestamp, "pair", combined, json.dumps({
+            "user": user_msg,
+            "assistant": assistant_msg
+        })))
+        
+        pair_id = cursor.lastrowid
+        
+        # Create embedding for the pair
+        if embedder:
+            try:
+                vector = embedder.embed(combined)
+                if vector:
+                    import struct
+                    vector_bytes = struct.pack(f"{len(vector)}f", *vector)
+                    cursor.execute("""
+                        INSERT INTO embeddings (conversation_id, vector, model, created_at)
+                        VALUES (?, ?, ?, ?)
+                    """, (
+                        pair_id,
+                        vector_bytes,
+                        "nomic-embed-text",
+                        timestamp
+                    ))
+            except Exception:
+                pass  # Embedding failed, but store the conversation anyway
+        
+        conn.commit()
+        conn.close()
+        
+        return pair_id
+    
     def add_user(self, content: str, metadata: Dict = None) -> int:
         """Add a user message."""
         return self.add("user", content, metadata)
@@ -193,8 +246,15 @@ class MemoryDB:
             List of (MemoryEntry, similarity_score) tuples
         """
         if not embedder:
-            from dumclaw.memory.embedding import get_embedder
-            embedder = get_embedder()
+            try:
+                from dumclaw.memory.embedding import get_embedder
+                embedder = get_embedder()
+            except Exception:
+                pass
+        
+        if not embedder or not embedder.is_available():
+            # Fall back to text search
+            return self._text_search(query, limit)
         
         try:
             query_vector = embedder.embed(query)
@@ -202,6 +262,38 @@ class MemoryDB:
         except Exception as e:
             print(f"Search error: {e}")
             return []
+    
+    def _text_search(self, query: str, limit: int = 5) -> List[Tuple[MemoryEntry, float]]:
+        """Fallback text search when embeddings unavailable."""
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+        
+        # Simple LIKE search on content
+        search_term = f"%{query}%"
+        cursor.execute("""
+            SELECT id, timestamp, role, content, metadata
+            FROM conversations
+            WHERE content LIKE ? OR metadata LIKE ?
+            ORDER BY timestamp DESC
+            LIMIT ?
+        """, (search_term, search_term, limit))
+        
+        rows = cursor.fetchall()
+        conn.close()
+        
+        results = []
+        for row in rows:
+            entry = MemoryEntry(
+                id=row["id"],
+                timestamp=row["timestamp"],
+                role=row["role"],
+                content=row["content"],
+                metadata=json.loads(row["metadata"]) if row["metadata"] else None
+            )
+            results.append((entry, 0.7))  # Default score for text matches
+        
+        return results
     
     def search_similar(self, query_vector: List[float], limit: int = 5) -> List[Tuple[MemoryEntry, float]]:
         """
@@ -362,6 +454,64 @@ Last entry:       {dates[1] or 'None'}
         conn.close()
         
         print(f"Imported {len(entries)} entries from {filepath}")
+
+    def get_memories_for_context(self, query: str, limit: int = 3) -> str:
+        """
+        Get relevant memories formatted for LLM context.
+        
+        Prefers conversation pairs (full context) over individual messages.
+        
+        Args:
+            query: The user's query to find relevant memories
+            limit: Number of memories to return
+            
+        Returns:
+            Formatted string of relevant memories, or empty string if none found
+        """
+        # First try text search (finds pair entries)
+        results = self._text_search(query, limit=limit)
+        
+        # If text search found pairs, use those
+        pair_results = [(e, s) for e, s in results if e.role == "pair" and s > 0.5]
+        
+        if pair_results:
+            memories = []
+            for entry, score in pair_results:
+                if entry.metadata and "user" in entry.metadata:
+                    memories.append(
+                        f"[{entry.timestamp[:10]}] "
+                        f"You: {entry.metadata['user'][:200]}...\n"
+                        f"  Gerald: {entry.metadata['assistant'][:200]}..."
+                    )
+            if memories:
+                return "\n\n---\n\n".join(memories)
+        
+        # Fall back to semantic search
+        results = self.search(query, limit=limit)
+        
+        if not results:
+            return ""
+        
+        memories = []
+        for entry, score in results:
+            if score > 0.5:  # Only include if similarity > 0.5
+                # Handle both "pair" entries and individual entries
+                if entry.metadata and "user" in entry.metadata:
+                    # Full conversation pair
+                    memories.append(
+                        f"[{entry.timestamp[:10]}] "
+                        f"You: {entry.metadata['user'][:200]}...\n"
+                        f"  Gerald: {entry.metadata['assistant'][:200]}..."
+                    )
+                else:
+                    # Individual entry
+                    role = "User" if entry.role == "user" else "Gerald"
+                    memories.append(f"[{entry.timestamp[:10]}] {role}: {entry.content[:200]}")
+        
+        if not memories:
+            return ""
+        
+        return "\n\n---\n\n".join(memories)
 
 
 BOLD = "\033[1m"

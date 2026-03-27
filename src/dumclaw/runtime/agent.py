@@ -10,7 +10,7 @@ import signal
 import sys
 import json
 from pathlib import Path
-from typing import Optional
+from typing import Optional, List, Tuple
 
 from dumclaw.config import Config
 
@@ -32,6 +32,8 @@ class DumclawAgent:
         self.memory = None
         self.embedder = None
         self.conversation_history = []
+        self._web_ui = None
+        self._startup_queue: List[Tuple[str, str]] = []
         
         # Register signal handlers
         signal.signal(signal.SIGINT, self._handle_shutdown)
@@ -43,36 +45,72 @@ class DumclawAgent:
         self._init_nostr()
     
     def _init_llm(self):
-        """Initialize LLM client."""
+        """Initialize LLM client (lazy - Ollama handles model loading)."""
         try:
             from dumclaw.llm.ollama import OllamaClient
             
-            model = self.config.get("llm.model", "qwen2:1.5b")
             self.llm_client = OllamaClient()
+            model = self.config.get("llm.model", "qwen2:1.5b")
             
             if self.llm_client.is_model_available(model):
-                print(f"{BOLD}[LLM]{RESET} Using model: {model}")
+                print(f"{BOLD}[LLM]{RESET} Ollama ready (model: {model})")
             else:
                 print(f"{BOLD}[LLM]{RESET} Warning: Model '{model}' not found")
                 print(f"{BOLD}[LLM]{RESET} Available: {[m['name'] for m in self.llm_client.list_models()]}")
         except Exception as e:
             print(f"{BOLD}[LLM]{RESET} Failed to initialize: {e}")
+            self.llm_client = None
+    
+    def _report_startup(self, step: str, status: str = "done"):
+        """Report startup step to web UI."""
+        if self._web_ui:
+            self._web_ui.update_startup_item(step, status)
+        else:
+            # Queue for later
+            self._startup_queue.append((step, status))
+    
+    def _flush_startup_queue(self):
+        """Flush queued startup reports to web UI."""
+        if self._web_ui:
+            for step, status in self._startup_queue:
+                self._web_ui.update_startup_item(step, status)
+            self._startup_queue.clear()
     
     def _init_memory(self):
         """Initialize memory system."""
         try:
             from dumclaw.memory import MemoryDB, get_embedder
+            from dumclaw.memory.encrypted_store import EncryptedMemoryStore
             
             self.memory = MemoryDB()
             self.embedder = get_embedder()
+            
+            # Try to initialize encrypted memory with bunker
+            self._encrypted_memory: Optional[EncryptedMemoryStore] = None
+            
+            if self.nip46_signer and self.nip46_signer.is_connected:
+                try:
+                    self._encrypted_memory = EncryptedMemoryStore(
+                        nip46_signer=self.nip46_signer
+                    )
+                    print(f"{BOLD}[Memory]{RESET} Encrypted memory (bunker)")
+                    self._report_startup("Bunker connection", "done")
+                except Exception as e:
+                    print(f"{BOLD}[Memory]{RESET} Bunker key unavailable: {e}")
+                    print(f"{BOLD}[Memory]{RESET} Using unencrypted memory")
+                    self._report_startup("Bunker connection", "done")
+            else:
+                print(f"{BOLD}[Memory]{RESET} Using unencrypted memory")
             
             if self.embedder.is_available():
                 print(f"{BOLD}[Memory]{RESET} Enabled (embedder ready)")
             else:
                 print(f"{BOLD}[Memory]{RESET} Enabled (Ollama embedding not available)")
+            self._report_startup("Initializing memory", "done")
         except Exception as e:
             print(f"{BOLD}[Memory]{RESET} Failed to initialize: {e}")
             self.memory = None
+            self._report_startup("Initializing memory", "error")
     
     def _init_nostr(self):
         """Initialize Nostr client based on signing mode."""
@@ -94,6 +132,7 @@ class DumclawAgent:
                     print(f"{BOLD}[Agent]{RESET} Run 'dumclaw signer connect' first")
                 
                 self.nostr_client = NostrClient(signing_mode=SigningMode.NIP46)
+                self._report_startup("Connecting to Nostr", "done")
             else:
                 # Bot keys mode
                 self.nostr_client = NostrClient(signing_mode=SigningMode.BOT_KEYS)
@@ -114,11 +153,15 @@ class DumclawAgent:
                     print(f"         npub: {npub}")
                     print(f"         nsec: {nsec[:20]}...{nsec[-4:]}")
                 
+                self._report_startup("Connecting to Nostr", "done")
+                
         except ImportError:
             print(f"{BOLD}[Agent]{RESET} Warning: nostr-sdk not installed")
             print(f"         Run: pip install nostr-sdk")
+            self._report_startup("Connecting to Nostr", "error")
         except Exception as e:
             print(f"{BOLD}[Agent]{RESET} Nostr init error: {e}")
+            self._report_startup("Connecting to Nostr", "error")
     
     async def send_dm(self, recipient: str, content: str, reply_to: str = None) -> bool:
         """Send a DM via Nostr using NIP-17 gift wrap."""
@@ -177,6 +220,19 @@ class DumclawAgent:
                     ]))
                     
                     print(f"{BOLD}[Listener]{RESET} Connected to {relay.strip()}")
+                    
+                    # Update web UI relay status
+                    if self._web_ui and relay.strip() in self._web_ui.relays:
+                        self._web_ui.relays[relay.strip()].connected = True
+                        self._web_ui._broadcast_startup()
+                    
+                    # Check if all relays connected - report READY
+                    if self._web_ui:
+                        connected_count = sum(1 for r in self._web_ui.relays.values() if r.connected)
+                        total_count = len(self._web_ui.relays)
+                        if connected_count >= 1:  # At least one relay connected
+                            self._report_startup("Connecting to relays", "done")
+                            self._report_startup("READY", "done")
                     
                     async for msg in ws:
                         data = json.loads(msg)
@@ -254,7 +310,7 @@ class DumclawAgent:
     async def _process_message(self, sender: str, content: str):
         """Process incoming message and generate response."""
         if not self.llm_client:
-            response = "Dumclaw is not configured with an LLM."
+            response = "LLM client not initialized."
             await self.send_dm(sender, response)
             return
         
@@ -265,45 +321,42 @@ class DumclawAgent:
         })
         
         # Build system prompt
-        system_prompt = f"""You are Dumclaw, a helpful AI assistant. 
+        agent_name = self.config.get("agent.name", "Gerald")
+        system_prompt = f"""You are {agent_name}, a helpful AI assistant.
 You are running locally on the user's device.
+You have access to tools that let you search your memory.
+
+IMPORTANT: If the user asks about something from the past, asks you to "remember" something,
+or references a previous conversation, use the memory_search tool to find relevant context.
+
 Be concise and helpful in your responses."""
-        
+
         try:
             print(f"{BOLD}[LLM]{RESET} Processing...")
             
-            # Generate response
-            result = self.llm_client.chat(
-                model=self.config.get("llm.model", "qwen2:1.5b"),
+            # Import tools
+            from dumclaw.tools import get_all_tools
+            
+            # Generate response with tool calling
+            result = self.llm_client.chat_with_tools(
+                model=self.config.get("llm.model", "granite4:1b"),
                 messages=[
                     {"role": "system", "content": system_prompt},
                     *self.conversation_history[-10:]  # Last 10 messages
-                ]
+                ],
+                tools=get_all_tools()
             )
             
             response = result.get("message", {}).get("content", "")
             
             if response:
                 print(f"{BOLD}[LLM]{RESET} Response: {response[:80]}...")
-                self.conversation_history.append({
-                    "role": "assistant",
-                    "content": response
-                })
                 
-                # Store in memory
-                if self.memory:
-                    user_id = self.memory.add_user(content)
-                    assistant_id = self.memory.add_assistant(response)
-                    
-                    # Create embeddings if available
-                    if self.embedder and self.embedder.is_available():
-                        try:
-                            user_emb = self.embedder.embed(content)
-                            assistant_emb = self.embedder.embed(response)
-                            self.memory.add_embedding(user_id, user_emb)
-                            self.memory.add_embedding(assistant_id, assistant_emb)
-                        except Exception as e:
-                            print(f"{BOLD}[Memory]{RESET} Embedding error: {e}")
+                # Store in encrypted memory
+                from dumclaw.tools import store_memory
+                memory_id = store_memory(content, response)
+                if memory_id > 0:
+                    print(f"{BOLD}[Memory]{RESET} Stored encrypted (id: {memory_id})")
                 
                 # Reply as gift wrap
                 await self.send_dm(sender, response, self._pending_rumor_id)
@@ -364,18 +417,46 @@ Be concise and helpful in your responses."""
         self.threads.append(thread)
     
     def _start_web(self):
-        """Start the web server."""
-        host = self.config.get("web.host")
-        port = self.config.get("web.port")
+        """Start the web server in a background thread."""
+        import uvicorn
+        from dumclaw.ui.web import DumclawWeb
+        
+        host = self.config.get("web.host", "0.0.0.0")
+        port = self.config.get("web.port", 8080)
+        
+        web = DumclawWeb(host=host, port=port)
+        web.set_agent(self)
+        self._web_ui = web
+        
+        web.update_startup_item("Configuration", "done")
+        
+        def run_server():
+            config = uvicorn.Config(web.app, host=host, port=port, log_level="info")
+            self._uvicorn_server = uvicorn.Server(config)
+            self._uvicorn_server.run()
+        
+        thread = threading.Thread(target=run_server, daemon=False)
+        thread.start()
+        self.threads.append(thread)
+        
         print(f"Web UI available at: http://{host}:{port}")
     
     def stop(self):
         """Stop the agent."""
         self.running = False
+        
+        # Stop uvicorn server
+        if hasattr(self, '_uvicorn_server') and self._uvicorn_server:
+            self._uvicorn_server.should_exit = True
+        
+        # Stop listener task
         if self.listener_task:
             self.listener_task.cancel()
+        
+        # Wait for threads to finish
         for thread in self.threads:
-            thread.join(timeout=5)
+            thread.join(timeout=3)
+        
         print("Agent stopped.")
     
     def status(self) -> dict:
