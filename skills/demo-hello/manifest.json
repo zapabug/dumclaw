@@ -1,0 +1,59 @@
+{
+  "version": "2.0",
+  "name": "demo-hello",
+  "version": "1.0.0",
+  "description": "Demo skill showing basic skill structure",
+  "long_description": "A simple demo skill that returns greetings. Use this as a template for creating new skills.",
+
+  "author": {
+    "name": "Dumclaw Team",
+    "npub": "npub1dumclaw..."
+  },
+
+  "category": "utility",
+  "tier": "any",
+
+  "entrypoint": "execute.py",
+  "language": "python",
+
+  "actions": [
+    {
+      "name": "greet",
+      "description": "Return a greeting message",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Name to greet",
+          "required": false,
+          "default": "friend"
+        }
+      ],
+      "returns": "string"
+    },
+    {
+      "name": "echo",
+      "description": "Echo back the input",
+      "parameters": [
+        {
+          "name": "message",
+          "type": "string",
+          "description": "Message to echo",
+          "required": true
+        }
+      ],
+      "returns": "string"
+    }
+  ],
+
+  "dependencies": [],
+
+  "examples": [
+    "Say hello",
+    "Greet Alice"
+  ],
+
+  "tags": ["demo", "hello", "template"],
+  "price_sats": 0,
+  "license": "MIT"
+}

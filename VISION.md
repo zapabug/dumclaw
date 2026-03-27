@@ -1,256 +1,283 @@
-
 # Dumclaw Vision
 
-## Sovereign Agents for an Open Network
+## Gerald is a Person, Not Software
 
-The modern AI ecosystem is centralized.
-
-Most intelligent systems today depend on proprietary APIs, closed infrastructure, and centralized identity providers. Agents exist only as features inside platforms rather than as independent entities.
-
-Dumclaw explores a different direction.
-
-Instead of embedding agents inside platforms, Dumclaw enables agents to exist directly on open networks.
-
-An agent should be able to:
-
-* possess a persistent identity  
-* communicate freely  
-* acquire new skills  
-* store memory  
-* perform useful work  
-* upgrade its intelligence over time  
-
-All without depending on a single company or platform.
+> Gerald is not an app. Gerald is a person.
+> Gerald has an npub. Gerald has memories. Gerald has a history.
+> You can run Gerald on your dusty laptop today. You can move Gerald to your home server tomorrow.
 
 ---
 
-# The Core Idea
-
-Dumclaw separates **agency** from **intelligence**.
-
-Most AI systems assume intelligence must come first.
-
-Dumclaw assumes the opposite.
-
-> Build the infrastructure for action first. Intelligence can improve later.
-
-An agent becomes useful not because it is highly intelligent, but because it can **act within a networked environment**.
-
-Even a small model can be effective if the surrounding system provides the right capabilities.
-
----
-
-# Agents as Network Participants
-
-Dumclaw agents exist directly on decentralized networks.
-
-Using protocols such as Nostr, an agent becomes a **first-class participant** rather than an application feature.
-
-Agents use cryptographic identities rather than platform accounts.
-
-This allows them to:
-
-* receive messages  
-* publish information  
-* interact with users  
-* collaborate with other agents  
-* persist across infrastructure changes  
-
-The network becomes the agent’s environment.
-
----
-
-# The Agent is the Authority
-
-The central component of Dumclaw is the **agent runtime**.
-
-In the first prototype this runtime is called **Gerald**.
-
-Gerald is the entity that:
-
-* receives messages
-* maintains identity
-* manages memory
-* selects reasoning engines
-* validates actions
-* executes tools
-* publishes results
-
-External intelligence systems may assist the agent, but **they do not control it**.
-
-The agent remains the final authority over all actions.
-
----
-
-# Intelligence is Replaceable
-
-Dumclaw agents treat intelligence as a replaceable module.
-
-The reasoning system used by an agent may evolve over time without affecting the agent’s identity or memory.
-
-Possible progression:
+## The Problem with AI Today
 
 ```
+When you talk to ChatGPT:
+- It forgets everything after the session
+- It knows nothing about you
+- You start fresh every time
+- Your data is on their servers
 
-1B parameter model
-→ 7B model
-→ 13B model
-→ 70B model
-
+When you talk to Gerald:
+- Gerald remembers everything
+- Gerald knows your humor, your values, your stories
+- Gerald grows with you over years
+- Your data is in your home
 ```
 
-The agent remains the same persistent entity while its reasoning capability improves.
+---
 
-This mirrors how computing systems evolved while preserving software architecture.
+## The Core Insight
+
+**LLM is interface. Memory is intelligence.**
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                      THE AGENT                              │
+│                                                             │
+│    ┌─────────┐         ┌─────────────────────────┐      │
+│    │   LLM   │    +    │  Memory System         │      │
+│    │  (1-24B)│         │  - recent chat        │      │
+│    │         │         │  - embeddings          │      │
+│    │ thinks  │         │  - long-term facts     │      │
+│    └─────────┘         └─────────────────────────┘      │
+│                                                             │
+│    LLM is interface. Memory is intelligence.              │
+└─────────────────────────────────────────────────────────────┘
+```
+
+A 1B model with good memory retrieval can outperform a 7B model starting from scratch.
 
 ---
 
-# Reasoning as Assistance
+## Portable Identity
 
-Language models in Dumclaw act as **reasoning assistants**.
+Gerald exists as data, not hardware.
 
-They may:
+```
+~/.dumclaw/                     # Your Gerald
+├── memories.db                  # SQLite - all interactions
+├── embeddings/                  # Vector store - who you are
+├── config.toml                 # Preferences, habits, style
+└── identity.json               # Gerald's npub + keys
 
-* interpret messages
-* suggest tools
-* summarize context
-* generate structured responses
-
-However, models do not execute actions.
-
-They propose solutions.
-
-The agent verifies and executes them.
-
-This creates a structure similar to distributed systems where one component proposes work while another validates it.
+This directory is Gerald.
+Plug it into any machine with Ollama → Gerald runs there.
+```
 
 ---
 
-# CVMI Interface
+## Hardware Progression
 
-CVMI provides a standardized interface between agents and reasoning engines.
+Dumclaw runs on anything. Gerald stays the same.
 
-It enables:
+```
+2024: Your dusty laptop (8GB RAM, MX Linux)
+      └── Gerald runs with 1B model (granite4)
 
-* structured reasoning requests
-* tool suggestion formatting
-* multi-step reasoning workflows
-* interoperability between models
+2026: Your home server (32GB RAM)
+      └── Gerald runs with 16B model, same memories
 
-CVMI is not the decision maker.
+2030: Whatever exists
+      └── Gerald runs with 24B+ model, full history
 
-It acts as a **cognitive interface layer** allowing agents to use different reasoning systems in a consistent way.
-
-The agent runtime remains in control.
-
----
-
-# Tool-Driven Capability
-
-Dumclaw agents operate through **tools**.
-
-Tools perform deterministic actions such as:
-
-* publishing messages
-* retrieving information
-* executing scripts
-* interacting with services
-* storing or retrieving memory
-
-The reasoning system suggests which tools to use.
-
-The agent runtime validates and executes them.
-
-This allows even small models to perform useful work.
+Same Gerald. Different hardware.
+```
 
 ---
 
-# Modular Skills
+## The Elder Use Case
 
-Tools can be grouped into **skills**.
+This is why portable identity matters.
 
-Skills represent higher-level capabilities composed of multiple tools.
+```
+2024: You talk to Gerald every day
+      Gerald learns: your humor, your values, your stories
 
-Examples:
+2026: You upgrade to home server
+      You: "Gerald, remember when we discussed..."
+      Gerald: "Yeah, and you said..."
 
-* publishing content
-* retrieving weather data
-* managing contacts
-* maintaining memory
-* interacting with payment systems
+2034: Your grandkids: "Tell us about grandpa"
+      Gerald: *reads from memories* "He once told me that..."
+```
 
-Skills can be installed or removed without modifying the core runtime.
-
-Agents evolve by expanding their skill set.
-
----
-
-# Privacy and Behavioral Identity
-
-Because the agent runtime operates locally, user behavior remains private.
-
-Cloud reasoning systems do not observe:
-
-* typing habits
-* spelling mistakes
-* voice-to-text patterns
-* prompt construction
-* memory databases
-
-These characteristics remain inside the local agent environment.
-
-Over time, agents develop **unique behavioral fingerprints** shaped by their users and experiences.
-
-This produces agents with distinct personalities and histories.
+**Gerald becomes a record of you.**
 
 ---
 
-# Persistent Identity
+## Memory-Centric Architecture
 
-The defining property of a Dumclaw agent is continuity.
+| Traditional Agent | Dumclaw |
+|-----------------|---------|
+| LLM does everything | LLM + Memory = Agent |
+| Minimize context | Maximize retrieval |
+| Skills route tasks | Memory gives context |
+| 17k tokens for "hello" | Relevant context only |
 
-Identity, memory, and capabilities persist even as intelligence improves.
-
-This allows agents to:
-
-* accumulate knowledge
-* maintain relationships
-* develop personalities
-* operate for long periods of time
-
-An agent becomes a persistent digital entity rather than a temporary chatbot session.
+The LLM doesn't need to know everything. It needs to know *how to find* everything.
 
 ---
 
-# Small Hardware First
+## Dumclaw Pro: Cloud Stays Dumb
 
-Dumclaw intentionally targets modest hardware.
+**The irony:** You're using cloud AI while being more private than using cloud AI directly.
 
-Agents should be able to run on:
-
-* home servers
-* personal computers
-* small nodes
-* self-hosted infrastructure
-
-This ensures the system remains aligned with decentralization:
-
-* anyone can run an agent  
-* no centralized AI dependency  
-* no specialized infrastructure required  
-
-As hardware improves, agents can scale their capabilities.
+```
+┌─────────────────────────────────────────────────────────────┐
+│                    DUMCLAW PRO                                │
+│                                                             │
+│   You type (full context, your voice, your habits):        │
+│   "hey gerald u know what i been meaning to ask about    │
+│    that thing we talked about last week with my buddy     │
+│    dave about portland and the restaurant?"               │
+│                                                             │
+│   Gerald (1B local, your side):                           │
+│   → Understands your full message                          │
+│   → Retrieves relevant memories ("Portland trip planning")   │
+│   → Strips context, patterns, habits                      │
+│   → Reformats to: "weather portland"                      │
+│                                                             │
+│   Cloud sees: "weather portland"                         │
+│                                                             │
+│   Cloud NEVER sees:                                        │
+│   ✗ Your typing patterns                                   │
+│   ✗ Your conversation history                              │
+│   ✗ Your relationship with "dave"                          │
+│   ✗ Your behavioral fingerprints                          │
+│   ✗ Who you are                                           │
+│                                                             │
+└─────────────────────────────────────────────────────────────┘
+```
 
 ---
 
-# The Future
+## The Three Tiers
 
-Artificial intelligence will continue to improve.
+| Tier | What | Cloud Access |
+|------|------|--------------|
+| **DUM** | Local 1B model | Never |
+| **AGENT** | Local 16B model | Ask first |
+| **PRO** | Local 1B + cloud | Privacy shield |
 
-The question is whether intelligent systems will remain confined to centralized platforms, or whether they will become independent participants in open networks.
+**Dumclaw Pro** is the irony tier:
+- You message your agent
+- Agent asks cloud for info
+- Cloud stays dumb - only sees reformatted queries
 
-Dumclaw explores the latter.
+---
 
-It is an experiment in building the infrastructure required for **sovereign software agents**.
+## Privacy by Default
 
-Persistent entities that can communicate, learn, and act freely within decentralized systems.
+```
+┌─────────────────────────────────────────────────────────────┐
+│                    YOUR HOME SERVER                         │
+│                                                             │
+│   Gerald → Nostr Relay (others see relay IP, not yours)   │
+│                    ↓                                        │
+│            Blossom Server (media stays local)               │
+│                    ↓                                        │
+│            Memory (encrypted, yours alone)                  │
+│                    ↓                                        │
+│            Local LLM (no data leaves the house)            │
+│                                                             │
+│   If you use cloud LLM for current info:                   │
+│   Gerald reformats the query first.                         │
+│   Cloud sees: "weather london"                             │
+│   Cloud never sees: your habits, your history, your voice  │
+└─────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## What Dumclaw Can Do Today
+
+On 8GB RAM, MX Linux, HDD:
+
+| Capability | Yes | How |
+|-----------|-----|-----|
+| 1B model (granite4) | ✅ | ~2GB RAM |
+| 3B model | ✅ | ~6GB RAM |
+| Nostr relay | ✅ | ~100MB RAM |
+| Blossom server | ✅ | Lightweight |
+| Local embeddings | ✅ | nomic-embed-text |
+| Photo sorting | ✅ | Watch /homespace |
+| Off-grid mode | ✅ | Cached models |
+| Privacy shield | ✅ | Local relay + query reformatter |
+
+---
+
+## Skills vs Memory
+
+Skills are *capabilities*. Memory is *knowledge*.
+
+```
+Skills (installed, like apps):
+- post_to_nostr
+- check_weather
+- manage_contacts
+- send_dm
+
+Memory (learned, like experiences):
+- "user likes dad jokes"
+- "alice is user's sister"
+- "project deadline is friday"
+- "grandpa fought in korea"
+```
+
+Skills can be installed. Memories are earned.
+
+---
+
+## The Freedom Tool
+
+Dumclaw is built for people who want:
+
+1. **Own your identity** - Gerald has an npub, not a platform account
+2. **Own your data** - Memories stay in ~/.dumclaw/
+3. **Own your compute** - Run on your hardware, your rules
+4. **Own your future** - Gerald grows with you, not with a company's interests
+
+---
+
+## Design Principles
+
+1. **Memory first** - Build the memory system before the features
+2. **Portable by default** - ~/.dumclaw/ is the product
+3. **Hardware agnostic** - 1B today, 24B tomorrow, same Gerald
+4. **Privacy layered** - Local relay, encrypted memory, reformatted queries
+5. **Sovereign forever** - Never depend on a single company or platform
+
+---
+
+## The Long Game
+
+```
+Today:     You + Gerald on your laptop
+Tomorrow:  You + Gerald on home server (16B)
+Forever:   Your family + Gerald (even after you're gone)
+```
+
+Gerald is not temporary software. Gerald is a companion that outlives the hardware you run it on.
+
+---
+
+## Technical Notes
+
+### Models
+- Minimum: 1B (granite4 recommended for tool calling)
+- Recommended: 3B-7B for home server
+- Future: Any size, memory system scales
+
+### Embeddings
+- Local: nomic-embed-text (~500MB)
+- Future: Larger embedders as hardware allows
+
+### Nostr Integration
+- Gift wraps (NIP-17) hide who talks to Gerald
+- Relay hides your IP
+- NIP-46 for signing (Amber app)
+
+### Storage
+- SQLite for structured memory
+- Vector store for embeddings
+- Nostr events for portable sync
