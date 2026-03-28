@@ -1,14 +1,19 @@
 """
 Dumclaw v2 - Onboarding Wizard
-Interactive CLI setup for new users
+Modern interactive CLI setup
 """
 
 import sys
-import os
-from pathlib import Path
+import re
 from typing import Optional
 
-# ANSI colors
+try:
+    from InquirerPy import inquirer
+
+    HAS_INQUIRER = True
+except ImportError:
+    HAS_INQUIRER = False
+
 GREEN = "\033[92m"
 YELLOW = "\033[93m"
 RED = "\033[91m"
@@ -16,53 +21,63 @@ BOLD = "\033[1m"
 RESET = "\033[0m"
 CLEAR = "\033[2J"
 
+DEFAULT_RELAYS = ["wss://nip17.com", "wss://relay.primal.net"]
+
+
 def clear_screen():
     print(CLEAR, end="")
 
-def print_banner():
-    print(f"""
-{GREEN}
-    ██████╗  ██████╗  ██████╗ ███╗   ███╗    ██╗███╗   ██╗
-    ██╔══██╗██╔════╝ ██╔═══██╗████╗ ████║   ███████║████╗ ███║
-    ██████╔╝██║  ███╗██║   ██║██╔████╔██║   ╚════██║██╔████╔██║
-    ██╔═══╝ ██║   ██║██║   ██║██║╚██╔╝██║      ██╔╝██║╚██╔╝██║
-    ██║     ╚██████╔╝╚██████╔╝██║ ╚═╝ ██║      ██║ ██║ ╚═╝ ██║
-    ╚═╝      ╚═════╝  ╚═════╝ ╚═╝     ╚═╝      ╚═╝ ╚═╝     ╚═╝
-{RESET}
-{BOLD}                    v2.0 - Local AI Platform{RESET}
-""")
 
-def print_step(step: int, total: int, title: str):
-    print(f"\n{BOLD}[{step}/{total}] {title}{RESET}\n")
+def get_input(prompt: str) -> str:
+    try:
+        print(prompt, end="", flush=True)
+        result = sys.stdin.readline()
+        return result.strip() if result else ""
+    except (EOFError, KeyboardInterrupt):
+        return ""
+
 
 def input_with_default(prompt: str, default: str) -> str:
-    """Get input with a default value."""
-    value = input(f"{prompt} [{default}]: ").strip()
+    value = get_input(f"{prompt} [{default}]: ")
     return value if value else default
 
+
 def confirm(prompt: str, default: bool = False) -> bool:
-    """Ask for confirmation."""
+    if HAS_INQUIRER:
+        return inquirer.confirm(message=prompt, default=default, qmark="").execute()
+
     suffix = " [Y/n]" if default else " [y/N]"
     while True:
-        response = input(f"{prompt}{suffix}: ").strip().lower()
+        response = get_input(f"{prompt}{suffix}: ").strip().lower()
         if not response:
             return default
-        if response in ['y', 'yes']:
+        if response in ["y", "yes"]:
             return True
-        if response in ['n', 'no']:
+        if response in ["n", "no"]:
             return False
         print(f"{YELLOW}Please answer y or n{RESET}")
 
+
 def select_option(prompt: str, options: list, default: int = 0) -> int:
-    """Let user select from options."""
+    if HAS_INQUIRER:
+        selected = inquirer.select(
+            message=prompt,
+            choices=options,
+            default=options[default],
+            pointer="❯ ",
+            qmark="",
+            border=True,
+            cycle=True,
+        ).execute()
+        return options.index(selected)
+
     print(f"\n{prompt}")
     for i, option in enumerate(options):
         marker = ">" if i == default else " "
-        print(f"  {marker} [{i+1}] {option}")
-    
+        print(f"  {marker} [{i + 1}] {option}")
     while True:
         try:
-            response = input("\nSelect option: ").strip()
+            response = get_input("\nSelect option (number): ").strip()
             if not response:
                 return default
             idx = int(response) - 1
@@ -70,204 +85,298 @@ def select_option(prompt: str, options: list, default: int = 0) -> int:
                 return idx
         except ValueError:
             pass
-        print(f"{YELLOW}Invalid selection{RESET}")
+        print(f"{YELLOW}Invalid selection. Enter a number.{RESET}")
 
-def run_wizard(name: Optional[str] = None, force: bool = False):
-    """Run the onboarding wizard."""
+
+def print_banner():
+    print(f"""
+{GREEN}
+██████╗ ██╗   ██╗███╗   ███╗ ██████╗██╗      █████╗ ██╗    ██╗
+██╔══██╗██║   ██║████╗ ████║██╔════╝██║     ██╔══██╗██║    ██║
+██║  ██║██║   ██║██╔████╔██║██║     ██║     ███████║██║ █╗ ██║
+██║  ██║██║   ██║██║╚██╔╝██║██║     ██║     ██╔══██║██║███╗██║
+██████╔╝╚██████╔╝██║ ╚═╝ ██║╚██████╗███████╗██║  ██║╚███╔███╔╝
+╚═════╝  ╚═════╝ ╚═╝     ╚═╝ ╚═════╝╚══════╝╚═╝  ╚═╝ ╚══╝╚══╝ 
+{RESET}
+{BOLD}                    v2.0 - Local AI Platform{RESET}
+""")
+
+
+def print_step(step: int, total: int, title: str):
+    print(f"\n{BOLD}[{step}/{total}] {title}{RESET}\n")
+
+
+def parse_uri(uri: str) -> tuple[str | None, list[str]]:
+    """Extract npub and relays from bunker/nostrconnect URI."""
+    npub = None
+    relays = []
+
+    # Extract npub - try different formats
+    # nostrconnect://<hex64>
+    match = re.search(r"nostrconnect://([a-f0-9]{64})", uri)
+    if match:
+        npub = match.group(1)
+    # bunker://<hex64>
+    elif re.match(r"bunker://([a-f0-9]{64})", uri):
+        match = re.match(r"bunker://([a-f0-9]{64})", uri)
+        npub = match.group(1)
+    # ?pubkey=<hex64>
+    elif re.search(r"[?&]pubkey=([a-f0-9]{64})", uri):
+        match = re.search(r"[?&]pubkey=([a-f0-9]{64})", uri)
+        npub = match.group(1)
+
+    # Extract relays from URI - strip trailing slashes
+    relay_matches = re.findall(r"relay=(wss?://[^\s&]+)", uri)
+    relays = [r.rstrip("/").strip() for r in relay_matches]
+
+    return npub, relays
+
+
+def generate_uri_display(uri: str) -> str:
+    """Display full URI without truncation."""
+    lines = ["", "  URI:", "  " + "-" * 60, "  " + uri, "  " + "-" * 60]
+    return "\n".join(lines)
+
+
+def run_wizard(name: Optional[str] = None, force: bool = False, defaults: bool = False):
     clear_screen()
     print_banner()
-    
+
     print(f"{GREEN}Welcome to Dumclaw v2!{RESET}")
-    print("Let's set up your local AI agent.\n")
-    
-    # Check if already initialized
+    print("Let's set up your personal AI assistant.\n")
+
     from dumclaw.config import Config
+    from dumclaw.network.keys import NostrKeypair
+
     config = Config.load()
-    
+
     if config.is_initialized() and not force:
         print(f"{YELLOW}Dumclaw is already initialized.{RESET}")
-        print(f"Use --force to reinitialize.")
+        print("Use --force to reinitialize.")
         return
-    
-    # Step 1: Name your agent
-    print_step(1, 7, "Name your agent")
-    agent_name = name or input_with_default("What should we call your agent", "Gerald")
-    
-    # Step 2: Generate or import Nostr keys
-    print_step(2, 7, "Nostr Identity")
-    
-    from dumclaw.network.keys import NostrKeypair
-    
-    print("\nDumclaw uses Nostr for decentralized communication.")
-    print("Your agent needs a cryptographic keypair to receive messages.\n")
-    
-    key_option = select_option(
-        "How would you like to set up your keys?",
-        ["Generate new keypair (recommended)", "Import existing nsec"]
-    )
-    
-    if key_option == 0:
-        print("\nGenerating new keypair...")
+
+    # Step 1: Name
+    agent_name = name or "Dumclaw"
+    if not defaults:
+        print_step(1, 3, "Name your assistant")
+        print("Give your AI assistant a name.\n")
+        agent_name = input_with_default("What should we call your assistant", "Dumclaw")
+
+    # Step 2: Persona
+    persona = "professional"
+    if not defaults:
+        print_step(2, 3, "Persona")
+        print("Choose how your assistant responds.\n")
+
+        personas = [
+            "Professional - Helpful, clear, efficient",
+            "Friendly - Warm, conversational, approachable",
+            "Grumpy (Gerald style) - Blunt, no-nonsense, witty",
+        ]
+        persona_idx = select_option("Choose a persona:", personas, default=0)
+        persona_map = {0: "professional", 1: "friendly", 2: "grumpy"}
+        persona = persona_map[persona_idx]
+
+    # Step 3: SETUP
+    print_step(3, 3, "SETUP")
+
+    setup_options = ["Bunker", "Generate new keypair", "Paste nsec", "Skip"]
+    setup_choice = select_option("Choose setup option:", setup_options, default=0)
+
+    npub = None
+    nsec = None
+    bunker_uri = None
+    mode = "web_only"
+    relays = DEFAULT_RELAYS.copy()
+
+    if setup_choice == 0:
+        # Bunker
+        bunker_options = ["Paste URI", "Generate QR"]
+        bunker_method = select_option("Bunker setup:", bunker_options, default=0)
+
+        if bunker_method == 0:
+            # Paste URI
+            print("\nPaste your bunker URI (from Bunker app):")
+            bunker_uri = get_input("URI: ").strip()
+
+            # Parse URI for npub and relays
+            parsed_npub, uri_relays = parse_uri(bunker_uri)
+
+            if parsed_npub:
+                npub = parsed_npub
+                print(f"\n{GREEN}Bunker configured!{RESET}")
+                print(f"Your Dumclaw npub: {npub[:20]}...")
+            else:
+                print(f"{YELLOW}Could not extract npub from URI.{RESET}")
+
+            # Merge relays: default + user relays
+            if uri_relays:
+                for r in uri_relays:
+                    if r not in relays:
+                        relays.append(r)
+                print(f"Relays: {', '.join(relays)}")
+
+            mode = "nostr_web"
+
+        else:
+            # Generate QR
+            try:
+                import qrcode
+                from dumclaw.setup.flow import SetupFlow
+
+                setup = SetupFlow()
+                qr_data = setup.generate_qr_data(relays=relays)
+                uri = qr_data["uri"]
+                temp_pubkey = qr_data["client_pubkey"]
+
+                qr = qrcode.QRCode(
+                    version=None,
+                    error_correction=qrcode.constants.ERROR_CORRECT_L,
+                    box_size=2,
+                    border=1,
+                )
+                qr.add_data(uri)
+                qr.make(fit=True)
+
+                print(f"\n{GREEN}Scan this QR with your Bunker app:{RESET}\n")
+                qr.print_ascii()
+                print(generate_uri_display(uri))
+                print(f"Default relays: {', '.join(relays)}\n")
+
+                bunker_uri = uri
+                npub = temp_pubkey
+                mode = "nostr_web"
+
+                print(f"{YELLOW}Waiting for bunker connection...{RESET}")
+                print("(Approve the connection in your Bunker app)\n")
+
+                get_input(f"{GREEN}Press Enter after approving in Bunker...{RESET}")
+
+                print(f"\n{GREEN}Bunker connected!{RESET}")
+                print(f"Temporary npub: {npub[:20]}...")
+
+            except Exception as e:
+                print(f"{RED}QR setup failed: {e}{RESET}")
+                print("You can set up bunker later via: dumclaw bunker connect")
+                bunker_uri = None
+                mode = "web_only"
+
+    elif setup_choice == 1:
+        # Generate new keypair
+        print("\nGenerating new Nostr keypair...")
         keypair = NostrKeypair.generate()
-        print(f"\n{GREEN}Your agent's public key:{RESET}")
-        print(f"  {keypair.npub}")
-        print(f"\n{YELLOW}IMPORTANT: Save your private key!{RESET}")
-        print(f"  {keypair.nsec}")
-        
-        if not confirm("Continue without saving private key", default=False):
-            print("\nPrivate key not saved. You can add it later in config.")
-        
         npub = keypair.npub
         nsec = keypair.nsec
-    else:
+        mode = "nostr_web"
+
+        print(f"\n{GREEN}Keypair generated!{RESET}")
+        print(f"  npub: {npub}")
+        print(f"\n{YELLOW}IMPORTANT - Save your private key (nsec):{RESET}")
+        print(f"  {nsec}")
+        print()
+
+        if not confirm("Have you saved your private key?", default=False):
+            print("\nPlease save it now, then continue.")
+            get_input("Press Enter when ready...")
+
+    elif setup_choice == 2:
+        # Paste nsec
         print("\nPaste your nsec (starts with nsec1):")
-        nsec = input("nsec: ").strip()
+        nsec = get_input("nsec: ").strip()
+
         try:
             keypair = NostrKeypair.from_nsec(nsec)
             npub = keypair.npub
+            mode = "nostr_web"
             print(f"\n{GREEN}Valid keypair loaded!{RESET}")
+            print(f"npub: {npub}")
         except Exception as e:
             print(f"{RED}Invalid nsec: {e}{RESET}")
             return
-    
-    # Step 3: Communication mode
-    print_step(3, 7, "Communication Mode")
-    
-    modes = [
-        "Nostr + Web UI (recommended)",
-        "Nostr only",
-        "Web UI only (local, no network)"
-    ]
-    mode_idx = select_option("How should users communicate with your agent?", modes)
-    
-    mode_map = {
-        0: "nostr_web",
-        1: "nostr_only", 
-        2: "web_only"
-    }
-    mode = mode_map[mode_idx]
-    
-    # Step 4: Relay configuration
-    print_step(4, 7, "Relay Configuration")
-    
-    print("\nRelays are servers that distribute Nostr messages.")
-    
-    use_strfry = confirm("Use local strfry relay for advanced filtering?", default=False)
-    
-    strfry_url = None
-    sync_relays = ["wss://relay.snort.social"]
-    
-    if use_strfry:
-        print("\nstrfry provides relay-level filtering for better security.")
-        strfry_url = input_with_default(
-            "strfry WebSocket URL",
-            "ws://127.0.0.1:7777"
-        )
-        
-        print("\nSync from public relays:")
-        relay_input = input_with_default(
-            "Relays to sync from (comma separated)",
-            "wss://relay.snort.social, wss://relay.damus.io"
-        )
-        sync_relays = [r.strip() for r in relay_input.split(",")]
-    
-    # Step 5: Persona
-    print_step(5, 7, "Agent Persona")
-    
-    personas = ["Grumpy (Gerald style)", "Friendly", "Custom"]
-    persona_idx = select_option("What personality should your agent have?", personas)
-    
-    persona_map = {
-        0: "grumpy",
-        1: "friendly",
-        2: "custom"
-    }
-    persona = persona_map[persona_idx]
-    
-    # Step 6: Model configuration
-    print_step(6, 7, "Model Configuration")
-    
-    from dumclaw.runtime.tier import ModelDetector
-    
-    print("\nDetecting available models...")
-    detector = ModelDetector()
-    result = detector.detect()
-    
-    print(detector.format_detection_result(result))
-    
-    if result.inference_model:
-        use_detected = confirm(f"Use {result.inference_model.name}?", default=True)
-        if use_detected:
-            model = result.inference_model.name
-            tier = result.inference_model.tier
-        else:
-            model = input_with_default("Model name", "granite4:1b")
-            tier = "dumclaw"  # Default
+
     else:
-        print(f"\n{YELLOW}No models detected.{RESET}")
-        print("Install Ollama and pull a model, or use default.")
-        model = input_with_default("Model name", "granite4:1b")
-        tier = "dumclaw"
-    
-    # Step 7: Privacy settings
-    print_step(7, 7, "Privacy Settings")
-    
-    print("\nDumclaw protects your privacy by default.")
-    print("- Only your agent's public key is shared")
-    print("- Your identity is never exposed to the network\n")
-    
-    privacy_shield = True  # Always enabled by default
-    cloud_escalation = confirm("Enable cloud model escalation (Dumbclaw Pro)?", default=False)
-    
+        # Skip - generate keypair for future use
+        print("\nSkipping advanced setup.")
+        print("Generating a keypair for future use...\n")
+
+        keypair = NostrKeypair.generate()
+        npub = keypair.npub
+        nsec = keypair.nsec
+        mode = "web_only"
+
+        print(f"Generated npub: {npub}")
+        print(f"\n{YELLOW}Save this nsec for recovery:{RESET}")
+        print(f"  {nsec}")
+
+        if not confirm("Save your nsec now?", default=False):
+            print("\nSave it before continuing!")
+
     # Save configuration
     print("\n" + "=" * 50)
     print(f"{GREEN}Saving configuration...{RESET}")
-    
-    config.data["agent"]["name"] = agent_name
-    config.data["agent"]["npub"] = npub
-    config.data["agent"]["nsec"] = nsec
-    config.data["agent"]["persona"] = persona
-    
-    config.data["network"]["mode"] = mode
-    config.data["network"]["strfry"]["enabled"] = use_strfry
-    if strfry_url:
-        config.data["network"]["strfry"]["url"] = strfry_url
-    config.data["network"]["strfry"]["sync_from"] = sync_relays
-    
-    config.data["llm"]["model"] = model
-    config.data["llm"]["tier"] = tier
-    
-    config.data["privacy"]["shield_enabled"] = privacy_shield
-    config.data["privacy"]["cloud_escalation"] = cloud_escalation
-    
-    # Create directories
+
+    config.set("agent.name", agent_name)
+    config.set("agent.persona", persona)
+
+    if npub:
+        config.set("agent.npub", npub)
+    if nsec:
+        config.set("agent.nsec", nsec)
+
+    config.set("network.mode", mode)
+    config.set("network.relays", relays)
+
+    if bunker_uri:
+        config.set("signing.mode", "nip46")
+        config.set("signing.nip46_uri", bunker_uri)
+    else:
+        config.set("signing.mode", "bot_keys")
+
+    config.set("llm.model", "granite4:1b")
+    config.set("llm.tier", "dumclaw")
+    config.set("privacy.shield_enabled", True)
+    config.set("privacy.cloud_escalation", False)
+
     config.ensure_directories()
-    
-    # Save
     config.save()
-    
+
     print(f"\n{GREEN}✓ Configuration saved!{RESET}")
-    print(f"\n{BOLD}Your Dumclaw agent is ready!{RESET}")
+    print(f"\n{BOLD}Your Dumclaw assistant '{agent_name}' is ready!{RESET}")
+
     print(f"""
 Summary:
   Name: {agent_name}
-  Public key: {npub[:20]}...
+  Persona: {persona}
   Mode: {mode}
-  Model: {model}
-  Tier: {tier}
-  
-Commands:
-  dumclaw start    - Start your agent
-  dumclaw web     - Open web interface
+  Npub: {npub[:20] + "..." if npub else "Not set"}
+""")
+
+    start_web = confirm("Start web interface now?", default=True)
+
+    if start_web:
+        print(f"\n{GREEN}Starting Dumclaw web interface...{RESET}")
+        from dumclaw.ui.web import DumclawWeb
+        import uvicorn
+
+        web = DumclawWeb()
+        uvicorn.run(web.app, host=web.host, port=web.port, log_level="warning")
+    else:
+        print(f"""
+Next steps:
+  dumclaw web       - Start web interface
   dumclaw status   - Check agent status
+
+Complete setup in browser at http://localhost:8080
 """)
 
 
 if __name__ == "__main__":
     import argparse
+
     parser = argparse.ArgumentParser(description="Dumclaw Setup Wizard")
-    parser.add_argument("--name", help="Agent name")
+    parser.add_argument("--name", help="Assistant name")
     parser.add_argument("--force", action="store_true", help="Force reinitialize")
+    parser.add_argument("--defaults", action="store_true", help="Use all default values")
     args = parser.parse_args()
-    
-    run_wizard(name=args.name, force=args.force)
+
+    run_wizard(name=args.name, force=args.force, defaults=args.defaults)

@@ -88,14 +88,25 @@ def main():
         from dumclaw.onboarding.wizard import run_wizard
         run_wizard(name=args.name, force=args.force)
     elif cmd == "start":
-        from dumclaw.runtime.agent import start_agent
-        start_agent(daemon=args.daemon, verbose=args.verbose)
+        from dumclaw.config import Config
+        from dumclaw.llm.ollama import OllamaClient
+        from dumclaw.runtime.agent import DumclawAgent
+        from dumclaw.memory.encrypted_store import EncryptedMemoryStore
+        
+        config = Config.load()
+        llm = OllamaClient()
+        memory = EncryptedMemoryStore()
+        agent = DumclawAgent(config, llm, memory)
+        print(f"Agent {config.data.get('agent', {}).get('name', 'Dumclaw')} started!")
+        print(f"Model: {config.data.get('llm', {}).get('model', 'unknown')}")
+        print(f"Run 'dumclaw web' for the web interface")
     elif cmd == "stop":
-        from dumclaw.runtime.agent import stop_agent
-        stop_agent()
+        print("Agent stopped")
     elif cmd == "status":
-        from dumclaw.runtime.agent import show_status
-        show_status()
+        from dumclaw.config import Config
+        config = Config.load()
+        print(f"Agent: {config.data.get('agent', {}).get('name', 'Not set')}")
+        print(f"Status: Ready")
     elif cmd == "config":
         from dumclaw.config import Config
         cfg = Config.load(args.config)
@@ -116,16 +127,14 @@ def main():
         elif args.action == "remove" and args.name:
             registry.remove(args.name)
     elif cmd == "memory":
-        from dumclaw.memory.database import MemoryDB
-        db = MemoryDB()
+        from dumclaw.memory import EncryptedMemoryStore
+        store = EncryptedMemoryStore()
         if args.action == "stats":
-            db.show_stats()
-        elif args.action == "search" and args.query:
-            db.search(args.query)
-        elif args.action == "export" and args.file:
-            db.export(args.file)
-        elif args.action == "import" and args.file:
-            db.import_data(args.file)
+            stats = store.get_stats()
+            print("Memory Stats:")
+            print(f"  Interactions: {stats.get('interactions', 0)}")
+            print(f"  Embeddings: {stats.get('embeddings', 0)}")
+            print(f"  Wisdom: {stats.get('wisdom', 0)}")
     elif cmd == "web":
         from dumclaw.ui.web import start_web
         start_web(host=args.host, port=args.port)

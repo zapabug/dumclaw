@@ -7,8 +7,6 @@ https://github.com/ollama/ollama-python
 
 from typing import Any
 
-import ollama
-
 
 class OllamaClient:
     """Client for interacting with Ollama API."""
@@ -21,20 +19,86 @@ class OllamaClient:
             ollama_url: URL of Ollama server (default: http://localhost:11434)
         """
         self.ollama_url = ollama_url
-        self._client = ollama.Client(host=ollama_url)
+        self._client = None
+        self._ollama = None
+
+    def _get_client(self):
+        """Lazy load ollama library."""
+        if self._client is None:
+            import ollama
+
+            self._ollama = ollama
+            self._client = ollama.Client(host=self.ollama_url)
+        return self._client
 
     def list_models(self) -> list[dict[str, Any]]:
         """
-        List available models on the Ollama server.
+        List available LOCAL models on the Ollama server.
+        Filters out :cloud models by default.
 
         Returns:
-            List of model info dictionaries.
+            List of model info dictionaries (local only).
+        """
+        return self.list_local_models()
+
+    def list_local_models(self) -> list[dict[str, Any]]:
+        """
+        List available LOCAL models on the Ollama server.
+        Filters out :cloud models and remote models.
+
+        Returns:
+            List of model info dictionaries (local only).
         """
         try:
-            response = self._client.list()
-            return response.get("models", [])
+            client = self._get_client()
+            response = client.list()
+            # response is ListResponse with .models attribute containing list[Model]
+            local_models = []
+            for m in response.models:
+                # Filter out cloud models (:cloud suffix or very small size)
+                if ":cloud" in m.model:
+                    continue
+                # Filter out remote model stubs (tiny size ~337 bytes)
+                if m.size and m.size < 1000:
+                    continue
+                local_models.append(
+                    {
+                        "name": m.model,
+                        "size": m.size,
+                        "modified_at": str(m.modified_at) if m.modified_at else None,
+                        "digest": m.digest,
+                    }
+                )
+            return local_models
         except Exception as e:
-            print(f"Error listing models: {e}")
+            print(f"Error listing local models: {e}")
+            return []
+
+    def list_cloud_models(self) -> list[dict[str, Any]]:
+        """
+        List available CLOUD models on Ollama.
+        These are models like :cloud that connect to Ollama's cloud service.
+
+        Returns:
+            List of cloud model info dictionaries.
+        """
+        try:
+            client = self._get_client()
+            response = client.list()
+            cloud_models = []
+            for m in response.models:
+                if ":cloud" in m.model or (m.size and m.size < 1000):
+                    cloud_models.append(
+                        {
+                            "name": m.model,
+                            "size": m.size,
+                            "modified_at": str(m.modified_at) if m.modified_at else None,
+                            "digest": m.digest,
+                        }
+                    )
+            return cloud_models
+        except Exception as e:
+            print(f"Error listing cloud models: {e}")
             return []
 
     def chat(
@@ -54,16 +118,14 @@ class OllamaClient:
         Returns:
             Response dict with 'message' containing 'content'.
         """
+        client = self._get_client()
         try:
-            response = self._client.chat(
+            response = client.chat(
                 model=model,
                 messages=messages,
                 stream=stream,
             )
             return response
-        except ollama.ResponseError as e:
-            print(f"Ollama error: {e.error}")
-            raise
         except Exception as e:
             print(f"Error calling Ollama: {e}")
             raise
@@ -79,8 +141,9 @@ class OllamaClient:
         Returns:
             Embedding vector(s) as list of floats.
         """
+        client = self._get_client()
         try:
-            response = self._client.embed(model=model, input=input)
+            response = client.embed(model=model, input=input)
             return response.get("embeddings", [])
         except Exception as e:
             print(f"Error generating embeddings: {e}")
@@ -94,7 +157,8 @@ class OllamaClient:
             True if server responds, False otherwise.
         """
         try:
-            self._client.list()
+            client = self._get_client()
+            client.list()
             return True
         except Exception:
             return False
@@ -110,6 +174,7 @@ class OllamaClient:
             Model info dict or None if not found.
         """
         try:
-            return self._client.show(model)
+            client = self._get_client()
+            return client.show(model)
         except Exception:
             return None

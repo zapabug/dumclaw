@@ -66,49 +66,41 @@ src/dumclaw/
 │
 ├── setup/
 │   ├── __init__.py        # Setup module
-│   └── flow.py            # QR code setup flow ✅ NEW
+│   └── flow.py            # QR code setup flow ✅
 │
 ├── config/
-│   ├── __init__.py       # TOML config ✅
-│   └── defaults.py       # Defaults
+│   └── __init__.py        # TOML config ✅
+│
+├── onboarding/
+│   └── wizard.py          # Setup wizard ✅ (arrow-key menus, QR)
 │
 ├── runtime/
-│   └── agent.py          # DumclawAgent ✅
-│                         # (memory retrieval wired ✅)
+│   ├── __init__.py
+│   ├── tier.py            # ModelDetector ✅
+│   └── agent.py           # DumclawAgent ✅
 │
 ├── llm/
-│   ├── __init__.py     # Module exports ✅ NEW
-│   └── ollama.py       # OllamaClient ✅ NEW
-│                       # (native tool calling - future)
+│   ├── __init__.py        # Module exports ✅
+│   ├── ollama.py          # OllamaClient (lazy import) ✅
+│   └── provider.py        # LLM detection + GPU monitoring ✅
 │
 ├── memory/
-│   ├── database.py       # Basic SQLite ✅
-│   ├── embedding.py     # Ollama embeddings ✅
-│   ├── encrypted_store.py # Encrypted memory (AES-256-GCM) ✅ NEW
-│   └── vector_store.py   # Vector search ✅
-│
-├── tools/
-│   └── __init__.py     # LLM tools (memory_search) ✅
+│   ├── __init__.py
+│   ├── database.py        # SQLite 3-layer ✅
+│   ├── embedding.py       # Ollama embeddings ✅
+│   └── encrypted_store.py # AES-256-GCM ✅
 │
 ├── network/
-│   ├── keys.py          # Nostr keys ✅
-│   ├── nostr_client.py  # Nostr events ✅
-│   ├── giftwrap.py      # NIP-17 ✅
-│   ├── nip46.py         # NIP-46 signer ✅ (with setup_key_in_bunker)
-│   └── listener.py      # Event listener ✅
-│
-├── tools/
-│   └── __init__.py     # LLM tools (memory_search) ✅ NEW
-│
-├── skills/
-│   ├── manifest.py      # Schema (may become tool definitions)
-│   ├── router.py        # ⚠️ May not be needed
-│   └── *.py            # Other skill files
+│   ├── __init__.py
+│   ├── keys.py            # NostrKeypair ✅
+│   └── nip46.py          # Nip46Signer ✅
 │
 ├── ui/
-│   └── web.py          # Web UI ✅
+│   └── web.py            # Web UI (npub toggle, VRAM graph) ✅
 │
-└── contextvm/           # CVMI (future)
+├── skills/                # (future)
+│
+└── tools/                # (future - native tool calling)
 ```
 
 ---
@@ -126,7 +118,7 @@ message → _process_message() → LLM → memory → reply
 
 ### OllamaClient (`llm/ollama.py`) ✅
 
-Basic chat and embeddings:
+Basic chat and embeddings (lazy import - no errors at startup):
 ```python
 from dumclaw.llm import OllamaClient
 
@@ -141,7 +133,38 @@ response = client.chat(
 embeddings = client.embed('nomic-embed-text', 'Hello')
 ```
 
-**Note:** Tool calling and streaming to be added later.
+### LLM Provider Detection (`llm/provider.py`) ✅
+
+Auto-detects available LLM providers and GPU:
+```python
+from dumclaw.llm import (
+    detect_available_providers,
+    recommend_models,
+    get_system_info,
+    check_nvidia_smi,
+)
+
+providers = detect_available_providers()
+# ['ollama', 'lmstudio', ...]
+
+sys = get_system_info()
+# SystemInfo(ram_gb=15.4, vram_gb=8.0, cpu_cores=6, os='linux')
+
+recommendations = recommend_models(sys)
+# [ModelRecommendation(name='llama3.2:3b', ...), ...]
+```
+
+### Memory Store (`memory/encrypted_store.py`) ✅
+
+Encrypted memory with AES-256-GCM:
+```python
+from dumclaw.memory import EncryptedMemoryStore
+
+store = EncryptedMemoryStore()
+await store.store('user', 'I love pizza')
+results = await store.search_memories('food preferences')
+stats = store.get_stats()
+```
 
 ### Tools (`tools/__init__.py`) ✅ NEW
 
@@ -172,12 +195,30 @@ nsec = null
 persona = "grumpy"
 
 [llm]
-model = "granite4:1b"      # Recommended for tool calling
+provider = "ollama"
+model = "granite4:1b"
+embedding_model = "nomic-embed-text"
 ollama_url = "http://localhost:11434"
 
 [memory]
 enabled = true
 embed_on_idle = true
+
+[security]
+owner_npub = null
+allowed_npubs = []
+
+[signing]
+mode = "bot_keys"  # or "nip46"
+nip46_uri = null
+
+[network]
+mode = "nostr_web"
+relays = ["wss://nip17.com", "wss://relay.primal.net"]
+
+[privacy]
+shield_enabled = true
+cloud_escalation = false
 ```
 
 ---
@@ -239,41 +280,33 @@ response = chat(model='granite4', messages=messages, tools=tools)
 
 ### Setup Flow
 
-Bunker connection via QR code:
+Bunker connection via CLI wizard:
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│                      SETUP FLOW                              │
+│                      WIZARD FLOW                              │
 │                                                              │
-│   1. User clicks "Connect Bunker" in web UI               │
-│   2. Dumclaw generates QR code with connection URI         │
-│   3. User scans with Bunker app                           │
-│   4. Bunker connects TO Dumclaw (secret S1 spent)         │
-│   5. Bunker sends its pubkey to Dumclaw                   │
-│   6. Dumclaw calls setup_key_in_bunker()                  │
-│   7. Bunker generates 256-bit encryption key              │
-│   8. Memories encrypted with bunker's key                 │
+│   1. Name assistant                                       │
+│   2. Select persona                                       │
+│   3. SETUP                                                │
+│      ├─ Paste bunker URI                                   │
+│      │   └─ Extracts npub + relays from URI              │
+│      └─ Generate QR                                        │
+│          └─ Display full URI below QR                       │
+│                                                              │
+│   After setup: Auto-start web option                       │
 └─────────────────────────────────────────────────────────────┘
 ```
 
-### Setup API Endpoints
+### NIP-46 URI Parsing
 
-```
-GET  /api/setup/qr       - Generate QR code data
-GET  /api/setup/status   - Check connection status
-POST /api/setup/wait     - Wait for bunker connection
-POST /api/setup/complete - Initialize encryption key
-```
-
-### Setup Module
-
-`setup/flow.py` - SetupFlow class:
 ```python
-from dumclaw.setup import SetupFlow, generate_ascii_qr
+from dumclaw.onboarding.wizard import parse_uri
 
-setup = SetupFlow()
-qr_data = setup.generate_qr_data()  # Returns URI for QR
-await setup.wait_for_connection()   # Wait for bunker
+uri = "bunker://abc123?relay=wss://relay.example.com&secret=xyz"
+npub, relays = parse_uri(uri)
+# npub = "abc123..."
+# relays = ["wss://relay.example.com"]
 ```
 
 ---
@@ -296,30 +329,33 @@ tar -xzf gerald-backup.tar.gz -C ~/
 
 ---
 
-## Web UI v2.0 (Recent Updates)
+## Wizard Flow
 
-### Simplified Wizard (3 steps)
+`onboarding/wizard.py` - Modern CLI setup with InquirerPy:
+
 ```
-1. Name your assistant (default: Dumclaw)
-2. Persona (default: Professional)
-3. Nostr setup (bunker OR nsec OR skip)
+1. Name your assistant
+2. Persona (Professional/Friendly/Grumpy)
+3. SETUP
+   ├─ 1: Bunker
+   │   ├─ 1a: Paste URI (extracts npub + relays)
+   │   └─ 1b: Generate QR (full URI below)
+   ├─ 2: Generate new keypair
+   ├─ 3: Paste nsec
+   └─ 4: Skip
 ```
 
-### Default Configuration
-```toml
-[llm]
-model = "granite4:1b"
-
-[nostr]
-relays = ["wss://nip17.com", "wss://relay.primal.net"]
-```
+### Features
+- Arrow-key menus via InquirerPy (modern, no fallback)
+- Auto-extracts npub and relays from bunker URI
+- Merges user relays with defaults (more relays = better)
+- Full untruncated URI displayed under QR
+- Auto-start web option after setup
+- `--defaults` flag for non-interactive mode
 
 ### Key Fixes
 - [x] Fixed status alternating bug (`startupCompleteShown` flag)
 - [x] Fixed model switching (saves to config without agent init)
 - [x] Removed `nsec` from config save (bunker mode)
-
-### Remaining Issues
-- [ ] Bunker button should only be in settings modal
-- [ ] Profile display not implemented (npub/name/picture)
-- [ ] Status should show "ALL SYSTEMS GO" after first LLM response
+- [x] URI parsing for bunker connections
+- [x] Relay merging from bunker URI

@@ -62,9 +62,12 @@ class SetupFlow:
         self._listeners: list = []
         self._connection_task: Optional[asyncio.Task] = None
         
-    def generate_qr_data(self) -> dict:
+    def generate_qr_data(self, relays: list | None = None) -> dict:
         """
         Generate data for QR code display.
+        
+        Args:
+            relays: List of relay URLs (uses defaults if None)
         
         Returns dict with:
         - uri: The nostrconnect:// URI
@@ -74,24 +77,26 @@ class SetupFlow:
         if not NOSTR_SDK_AVAILABLE:
             raise RuntimeError("nostr-sdk not installed")
         
-        # Generate new keys
+        if relays is None:
+            relays = self.state.relays if self.state else [
+                "wss://relay.primal.net",
+                "wss://relay.snort.social",
+                "wss://nos.lol",
+            ]
+        
         self.keys = Keys.generate()
         client_pk = self.keys.public_key().to_hex()
         
-        # Generate secret
         secret_bytes = os.urandom(32)
         secret = base64.b64encode(secret_bytes).decode()
         
-        # Build relay params
-        relay_params = "&".join([f"relay={r}" for r in self.state.relays])
-        
-        # Build URI
+        relay_params = "&".join([f"relay={r}" for r in relays])
         uri = f"nostrconnect://{client_pk}?{relay_params}&secret={secret}&name=Dumclaw"
         
-        # Save state
         self.state = SetupState(
             secret=secret,
             client_pubkey=client_pk,
+            relays=relays,
             status="waiting"
         )
         self._save_state()
@@ -100,7 +105,7 @@ class SetupFlow:
             "uri": uri,
             "secret": secret,
             "client_pubkey": client_pk,
-            "relays": self.state.relays,
+            "relays": relays,
         }
     
     def get_qr_uri(self) -> str:

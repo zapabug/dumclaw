@@ -1,4 +1,4 @@
-from nostr_sdk import Keys, NostrAddress
+from nostr_sdk import Keys
 
 from .nip46 import Nip46Signer
 
@@ -23,7 +23,7 @@ class NostrKeypair:
 
     @property
     def nsec(self) -> str:
-        return self._keys.secret_key_hex()
+        return self._keys.secret_key().to_hex()
 
     def get_public_key(self) -> str:
         return self.npub

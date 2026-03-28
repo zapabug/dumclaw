@@ -26,9 +26,9 @@ class TierMode(Enum):
 
 
 TIER_COLORS = {
-    TierMode.DUM: "#2d5a27",      # Tree green
-    TierMode.AGENT: "#cc5500",     # Red orange
-    TierMode.PRO: "#8b0000",       # Red
+    TierMode.DUM: "#2d5a27",  # Tree green
+    TierMode.AGENT: "#cc5500",  # Red orange
+    TierMode.PRO: "#8b0000",  # Red
 }
 
 
@@ -59,7 +59,7 @@ class StartupItem:
 
 class DumclawWeb:
     """Web UI server for Dumclaw Control Center."""
-    
+
     def __init__(self, host: str = "localhost", port: int = 8080):
         self.host = host
         self.port = port
@@ -72,16 +72,16 @@ class DumclawWeb:
         self.cron_jobs: List[CronJob] = []
         self.conversation: List[Dict] = []
         self._startup_complete = False
-        
+
         self._setup_routes()
         self._setup_default_relays()
         self._setup_default_cron_jobs()
         self._init_startup_sequence()
-    
+
     def _init_startup_sequence(self):
         """Initialize empty startup sequence (space launch only)."""
         self.startup_sequence = []
-    
+
     def add_startup_item(self, name: str, status: str = "done"):
         """Add or update a startup item."""
         for item in self.startup_sequence:
@@ -89,10 +89,10 @@ class DumclawWeb:
                 item.status = status
                 self._broadcast_startup()
                 return
-        
+
         self.startup_sequence.append(StartupItem(name, status))
         self._broadcast_startup()
-    
+
     def update_startup_item(self, name: str, status: str):
         """Update an existing startup item status and auto-advance."""
         for item in self.startup_sequence:
@@ -110,7 +110,7 @@ class DumclawWeb:
         new_item = StartupItem(name, status)
         self.startup_sequence.append(new_item)
         self._broadcast_startup()
-    
+
     def complete_startup(self):
         """Mark startup as complete and update all items."""
         for item in self.startup_sequence:
@@ -118,42 +118,34 @@ class DumclawWeb:
                 item.status = "done"
         self._startup_complete = True
         self._broadcast_startup()
-    
+
     def _broadcast_startup(self):
         """Broadcast startup sequence to all WebSocket clients."""
-        items = [
-            {"name": item.name, "status": item.status}
-            for item in self.startup_sequence
-        ]
+        items = [{"name": item.name, "status": item.status} for item in self.startup_sequence]
         for ws in self.websockets:
             try:
                 import asyncio
+
                 if asyncio.iscoroutinefunction(ws.send_json):
                     asyncio.create_task(ws.send_json({"action": "startup", "items": items}))
                 else:
                     ws.send_json({"action": "startup", "items": items})
             except Exception:
                 pass
-    
+
     async def _broadcast_startup_async(self):
         """Async version for internal use."""
-        items = [
-            {"name": item.name, "status": item.status}
-            for item in self.startup_sequence
-        ]
+        items = [{"name": item.name, "status": item.status} for item in self.startup_sequence]
         for ws in self.websockets:
             try:
                 await ws.send_json({"action": "startup", "items": items})
             except Exception:
                 pass
-    
+
     def get_startup_items(self) -> List[Dict]:
         """Get current startup sequence."""
-        return [
-            {"name": item.name, "status": item.status}
-            for item in self.startup_sequence
-        ]
-    
+        return [{"name": item.name, "status": item.status} for item in self.startup_sequence]
+
     def _setup_default_relays(self):
         """Setup default relay list."""
         default_relays = [
@@ -164,59 +156,123 @@ class DumclawWeb:
         ]
         for url in default_relays:
             self.relays[url] = RelayStatus(url)
-    
+
     def _setup_default_cron_jobs(self):
         """Setup default cron jobs."""
         self.cron_jobs = [
             CronJob("Daily Check-in", "0 9 * * *", "status_check"),
             CronJob("Memory Sync", "*/15 * * * *", "memory_sync"),
         ]
-    
+
     def _setup_routes(self):
         """Setup FastAPI routes."""
-        
+
         @self.app.get("/", response_class=HTMLResponse)
         async def root():
             return self._render_control_center()
-        
+
         @self.app.get("/api/status")
         async def get_status():
             return self._get_status_json()
-        
+
         @self.app.get("/api/relays")
         async def get_relays():
             return self._get_relays_json()
-        
+
         @self.app.get("/api/cron-jobs")
         async def get_cron_jobs():
             return self._get_cron_jobs_json()
-        
+
         @self.app.get("/api/startup")
         async def get_startup():
             return JSONResponse({"items": self.get_startup_items()})
-        
+
+        @self.app.get("/api/npubs")
+        async def get_npubs():
+            """Get npub info for toggle."""
+            from dumclaw.config import Config
+
+            config = Config.load()
+            return JSONResponse(
+                {
+                    "dumclaw_npub": self._get_dumclaw_npub(),
+                    "owner_npub": config.get("security.owner_npub"),
+                    "allowed_npubs": config.get("security.allowed_npubs", []),
+                    "active": "dumclaw",  # or "owner"
+                }
+            )
+
+        @self.app.post("/api/npub/toggle")
+        async def toggle_npub():
+            """Toggle between Dumclaw and owner npub."""
+            self._npub_view = (
+                "owner" if getattr(self, "_npub_view", "dumclaw") == "dumclaw" else "dumclaw"
+            )
+            return JSONResponse(
+                {
+                    "active": self._npub_view,
+                    "npub": self._get_active_npub(),
+                }
+            )
+
+        @self.app.post("/api/security/add-npub")
+        async def add_npub(data: dict):
+            """Add an npub to allowed list."""
+            npub = data.get("npub", "").strip()
+            if not npub:
+                return JSONResponse({"success": False, "error": "No npub provided"})
+
+            from dumclaw.config import Config
+
+            config = Config.load()
+            allowed = config.get("security.allowed_npubs", [])
+
+            if npub not in allowed:
+                allowed.append(npub)
+                config.set("security.allowed_npubs", allowed)
+                config.save()
+
+            return JSONResponse({"success": True, "allowed_npubs": allowed})
+
+        @self.app.post("/api/security/remove-npub")
+        async def remove_npub(data: dict):
+            """Remove an npub from allowed list."""
+            npub = data.get("npub", "").strip()
+
+            from dumclaw.config import Config
+
+            config = Config.load()
+            allowed = config.get("security.allowed_npubs", [])
+
+            if npub in allowed:
+                allowed.remove(npub)
+                config.set("security.allowed_npubs", allowed)
+                config.save()
+
+            return JSONResponse({"success": True, "allowed_npubs": allowed})
+
         @self.app.get("/api/system-stats")
         async def get_system_stats():
             return self._get_system_stats_json()
-        
+
         @self.app.get("/api/models")
         async def get_models():
             return self._get_models_json()
-        
+
         @self.app.post("/api/models/switch")
         async def switch_model(data: dict):
             model = data.get("model")
             if not model:
                 return {"success": False, "error": "No model specified"}
-            success = self._switch_model(model)
+            success, error = self._switch_model(model)
             if success:
                 return {"success": True, "model": model}
-            return {"success": False, "error": "Failed to switch model"}
-        
+            return {"success": False, "error": f"Failed to switch model: {error}"}
+
         @self.app.get("/api/conversation")
         async def get_conversation():
             return JSONResponse({"messages": list(reversed(self.conversation[-50:]))})
-        
+
         @self.app.get("/api/memory/search")
         async def search_memory(q: str = ""):
             """Search memories by query."""
@@ -225,50 +281,135 @@ class DumclawWeb:
             try:
                 from dumclaw.memory.encrypted_store import EncryptedMemoryStore
                 from dumclaw.memory.embedding import get_embedder
-                
+
                 store = EncryptedMemoryStore()
                 embedder = get_embedder()
-                
+
                 loop = asyncio.new_event_loop()
                 try:
                     results = await store.search_memories(q, embedder=embedder, limit=5)
                     memories = []
                     for memory, score in results:
-                        if isinstance(memory, dict) and 'user' in memory:
-                            memories.append({
-                                "user": memory.get("user", ""),
-                                "assistant": memory.get("assistant", ""),
-                                "timestamp": memory.get("timestamp", ""),
-                                "score": round(score, 2)
-                            })
+                        if isinstance(memory, dict) and "user" in memory:
+                            memories.append(
+                                {
+                                    "user": memory.get("user", ""),
+                                    "assistant": memory.get("assistant", ""),
+                                    "timestamp": memory.get("timestamp", ""),
+                                    "score": round(score, 2),
+                                }
+                            )
                     return JSONResponse({"results": memories, "query": q})
                 finally:
                     loop.close()
             except Exception as e:
                 return JSONResponse({"results": [], "query": q, "error": str(e)})
-        
+
         @self.app.post("/api/message")
         async def send_message(data: dict):
             message = data.get("message", "")
             if message:
-                self.conversation.append({
-                    "role": "user",
-                    "content": message,
-                    "timestamp": datetime.now().isoformat()
-                })
+                self.conversation.append(
+                    {"role": "user", "content": message, "timestamp": datetime.now().isoformat()}
+                )
                 response = await self._process_message(message)
                 return {"success": True, "response": response}
             return {"success": False, "error": "Empty message"}
-        
+
         @self.app.post("/api/tier")
         async def set_tier(data: dict):
+            """Switch tier and remember current model's position."""
+            from dumclaw.config import Config
+
             tier = data.get("tier", "dum")
             try:
-                self.tier = TierMode(tier.lower())
-                return {"success": True, "tier": self.tier.value}
+                new_tier = TierMode(tier.lower())
+
+                # Save current model to old tier
+                config = Config.load()
+                old_tier = self.tier.value
+                current_model = config.get(f"llm.model_{old_tier}") or config.get("llm.model", "")
+                if current_model:
+                    config.set(f"llm.model_{old_tier}", current_model)
+
+                # Get new tier's model
+                new_model = config.get(f"llm.model_{new_tier.value}", "")
+
+                self.tier = new_tier
+
+                return {
+                    "success": True,
+                    "tier": self.tier.value,
+                    "model": new_model,
+                }
             except ValueError:
                 return {"success": False, "error": "Invalid tier"}
-        
+
+        @self.app.get("/api/cloud/settings")
+        async def get_cloud_settings():
+            """Get cloud settings."""
+            from dumclaw.config import Config
+
+            config = Config.load()
+            return JSONResponse(
+                {
+                    "enabled": config.get("cloud.enabled", False),
+                    "provider": config.get("cloud.provider", "openrouter"),
+                    "endpoint": config.get("cloud.endpoint", ""),
+                    "api_key_set": bool(config.get("cloud.api_key")),
+                    "show_ollama_cloud": config.get("cloud.show_ollama_cloud", False),
+                }
+            )
+
+        @self.app.post("/api/cloud/settings")
+        async def save_cloud_settings(data: dict):
+            """Save cloud settings."""
+            from dumclaw.config import Config
+
+            config = Config.load()
+
+            if "enabled" in data:
+                config.set("cloud.enabled", bool(data["enabled"]))
+            if "provider" in data:
+                config.set("cloud.provider", data["provider"])
+            if "endpoint" in data:
+                config.set("cloud.endpoint", data["endpoint"])
+            if "api_key" in data:
+                config.set("cloud.api_key", data["api_key"])
+            if "show_ollama_cloud" in data:
+                config.set("cloud.show_ollama_cloud", bool(data["show_ollama_cloud"]))
+
+            config.save()
+            return {"success": True}
+
+        @self.app.get("/api/cloud/test")
+        async def test_cloud_connection():
+            """Test cloud endpoint connection."""
+            from dumclaw.config import Config
+
+            config = Config.load()
+
+            endpoint = config.get("cloud.endpoint", "")
+            api_key = config.get("cloud.api_key", "")
+
+            if not endpoint or not api_key:
+                return {"success": False, "error": "Endpoint and API key required"}
+
+            try:
+                import requests
+
+                headers = {"Authorization": f"Bearer {api_key}"}
+                # Test with a simple models list call
+                response = requests.get(
+                    f"{endpoint.rstrip('/')}/models", headers=headers, timeout=10
+                )
+                if response.status_code == 200:
+                    return {"success": True, "models": response.json().get("data", [])}
+                else:
+                    return {"success": False, "error": f"Status {response.status_code}"}
+            except Exception as e:
+                return {"success": False, "error": str(e)}
+
         @self.app.websocket("/ws")
         async def websocket_endpoint(websocket: WebSocket):
             await websocket.accept()
@@ -279,34 +420,36 @@ class DumclawWeb:
                     await self._handle_ws_message(websocket, data)
             except WebSocketDisconnect:
                 self.websockets.remove(websocket)
-        
+
         @self.app.get("/api/setup/qr")
         async def get_setup_qr():
             """Generate QR code data for bunker setup."""
             from dumclaw.setup.flow import SetupFlow
-            
+
             setup = SetupFlow()
             qr_data = setup.generate_qr_data()
-            
-            return JSONResponse({
-                "uri": qr_data["uri"],
-                "client_pubkey": qr_data["client_pubkey"],
-                "relays": qr_data["relays"],
-            })
-        
+
+            return JSONResponse(
+                {
+                    "uri": qr_data["uri"],
+                    "client_pubkey": qr_data["client_pubkey"],
+                    "relays": qr_data["relays"],
+                }
+            )
+
         @self.app.get("/api/setup/qr.png")
         async def get_setup_qr_image():
             """Get QR code as PNG image."""
             from dumclaw.setup.flow import SetupFlow
-            
+
             setup = SetupFlow()
             qr_data = setup.generate_qr_data()
-            
+
             try:
                 import qrcode
                 import io
                 import base64
-                
+
                 qr = qrcode.QRCode(
                     version=1,
                     error_correction=qrcode.constants.ERROR_CORRECT_L,
@@ -315,98 +458,98 @@ class DumclawWeb:
                 )
                 qr.add_data(qr_data["uri"])
                 qr.make(fit=True)
-                
+
                 img = qr.make_image(fill_color="black", back_color="white")
-                
+
                 buf = io.BytesIO()
-                img.save(buf, format='PNG')
+                img.save(buf, format="PNG")
                 buf.seek(0)
-                
+
                 from fastapi.responses import Response
+
                 return Response(content=buf.read(), media_type="image/png")
-                
+
             except ImportError:
                 return JSONResponse({"error": "qrcode library not installed"}, status_code=500)
-        
+
         @self.app.get("/api/setup/status")
         async def get_setup_status():
             """Check setup connection status."""
             from dumclaw.setup.flow import SetupFlow
-            
+
             setup = SetupFlow()
             setup._load_state()
-            
+
             if setup.state:
-                return JSONResponse({
-                    "status": setup.state.status,
-                    "bunker_pubkey": setup.state.bunker_pubkey,
-                    "client_pubkey": setup.state.client_pubkey,
-                })
+                return JSONResponse(
+                    {
+                        "status": setup.state.status,
+                        "bunker_pubkey": setup.state.bunker_pubkey,
+                        "client_pubkey": setup.state.client_pubkey,
+                    }
+                )
             return JSONResponse({"status": "pending"})
-        
+
         @self.app.post("/api/setup/wait")
         async def wait_for_bunker():
             """Wait for bunker connection (long-poll)."""
             from dumclaw.setup.flow import SetupFlow
-            
+
             setup = SetupFlow()
             setup._load_state()
-            
+
             if not setup.state or not setup.keys:
                 return JSONResponse({"success": False, "error": "No setup in progress"})
-            
+
             try:
                 bunker_pk = await setup.wait_for_connection(timeout=60)
-                return JSONResponse({
-                    "success": True, 
-                    "bunker_pubkey": bunker_pk,
-                    "status": "connected"
-                })
+                return JSONResponse(
+                    {"success": True, "bunker_pubkey": bunker_pk, "status": "connected"}
+                )
             except TimeoutError:
                 return JSONResponse({"success": False, "error": "Timeout"})
             except Exception as e:
                 return JSONResponse({"success": False, "error": str(e)})
-        
+
         @self.app.post("/api/setup/complete")
         async def complete_setup():
             """Complete the setup by initializing encryption key in bunker."""
             from dumclaw.setup.flow import SetupFlow
             from dumclaw.network.nip46 import Nip46Signer
-            
+
             setup = SetupFlow()
             setup._load_state()
-            
+
             if not setup.state or not setup.state.bunker_pubkey:
                 return JSONResponse({"success": False, "error": "Not connected to bunker"})
-            
+
             # Create signer from setup state
             signer = Nip46Signer()
             signer._keys = setup.keys
             signer._remote_pubkey = setup.state.bunker_pubkey
             signer._connected = True
             signer.relays = setup.state.relays
-            
+
             # Generate and store encryption key
             try:
                 await signer.set_encryption_key()
                 key = await signer.get_encryption_key()
-                
+
                 # Save the connection state
                 signer.save(str(setup.state_dir / "nip46_connection.json"))
-                
-                return JSONResponse({
-                    "success": True,
-                    "message": "Encryption key initialized in bunker"
-                })
+
+                return JSONResponse(
+                    {"success": True, "message": "Encryption key initialized in bunker"}
+                )
             except Exception as e:
                 return JSONResponse({"success": False, "error": str(e)})
-    
+
     async def _handle_ws_message(self, ws: WebSocket, data: str):
         """Handle WebSocket message."""
         try:
             msg = json.loads(data)
             action = msg.get("action")
-            
+
             if action == "ping":
                 await ws.send_json({"action": "pong", "time": time.time()})
             elif action == "status":
@@ -421,42 +564,34 @@ class DumclawWeb:
                 await ws.send_json({"action": "tier_changed", "tier": self.tier.value})
         except json.JSONDecodeError:
             pass
-    
+
     async def _process_message(self, message: str) -> Dict[str, Any]:
         """Process a user message through the agent."""
         if not self.agent:
-            return {
-                "content": "Dumclaw agent not connected.",
-                "type": "error"
-            }
-        
+            return {"content": "Dumclaw agent not connected.", "type": "error"}
+
         if not self.agent.llm_client:
-            return {
-                "content": "LLM client not initialized.",
-                "type": "error"
-            }
-        
+            return {"content": "LLM client not initialized.", "type": "error"}
+
         try:
             result = self.agent.llm_client.chat(
                 model=self.agent.config.get("llm.model", "granite4:1b"),
                 messages=[
                     {"role": "system", "content": self._get_system_prompt()},
-                    {"role": "user", "content": message}
-                ]
+                    {"role": "user", "content": message},
+                ],
             )
-            
+
             response = result.get("message", {}).get("content", "")
-            
-            self.conversation.append({
-                "role": "assistant",
-                "content": response,
-                "timestamp": datetime.now().isoformat()
-            })
-            
+
+            self.conversation.append(
+                {"role": "assistant", "content": response, "timestamp": datetime.now().isoformat()}
+            )
+
             return {"content": response, "type": "response"}
         except Exception as e:
             return {"content": f"Error: {str(e)}", "type": "error"}
-    
+
     def _get_system_prompt(self) -> str:
         """Get system prompt based on tier."""
         tier_prompts = {
@@ -474,84 +609,197 @@ Privacy shield is active. You may escalate to cloud for complex tasks.
 Balance privacy with capability.""",
         }
         return tier_prompts.get(self.tier, tier_prompts[TierMode.DUM])
-    
+
     def _get_status_json(self) -> Dict[str, Any]:
         """Get current status as JSON."""
+        from dumclaw.config import Config
+
+        config = Config.load()
+
+        view = getattr(self, "_npub_view", "dumclaw")
+        active_npub = self._get_active_npub()
+        owner_npub = config.get("security.owner_npub")
+        allowed_npubs = config.get("security.allowed_npubs", [])
+
         return {
             "name": self.agent.config.get("agent.name", "Dumclaw") if self.agent else "Dumclaw",
             "tier": self.tier.value,
             "tier_color": TIER_COLORS.get(self.tier, "#333"),
             "model": self.agent.config.get("llm.model", "unknown") if self.agent else "unknown",
-            "npub": self._get_npub_short(),
-            "signing_mode": self.agent.config.get("signing.mode", "bot_keys") if self.agent else "unknown",
+            "npub": active_npub,
+            "npub_view": view,
+            "npub_label": "You" if view == "owner" else "Dumclaw",
+            "dumclaw_npub": self._get_dumclaw_npub(),
+            "owner_npub": owner_npub,
+            "owner_npub_short": f"{owner_npub[:8]}...{owner_npub[-6:]}" if owner_npub else None,
+            "has_owner": bool(owner_npub),
+            "signing_mode": self.agent.config.get("signing.mode", "bot_keys")
+            if self.agent
+            else "unknown",
             "uptime": self._get_uptime(),
             "memory_entries": self._get_memory_count(),
             "memory_encrypted": self._get_memory_encryption_status(),
             "skills_active": len([j for j in self.cron_jobs if j.enabled]),
         }
-    
+
     def _get_system_stats_json(self) -> Dict[str, Any]:
         """Get system stats as JSON."""
         try:
             import psutil
+
             ram_percent = psutil.virtual_memory().percent
             cpu_percent = psutil.cpu_percent(interval=0.1)
         except ImportError:
             ram_percent = 0
             cpu_percent = 0
-        
+
+        # Get GPU stats
+        gpu_percent = 0.0
+        vram_used = 0.0
+        vram_total = 0.0
+        has_gpu = False
+
+        try:
+            from dumclaw.llm.provider import check_nvidia_smi
+
+            vram_total = check_nvidia_smi()
+            if vram_total > 0:
+                has_gpu = True
+                # Try to get VRAM usage
+                import subprocess
+
+                result = subprocess.run(
+                    [
+                        "nvidia-smi",
+                        "--query-gpu=memory.used,memory.total",
+                        "--format=csv,noheader,nounits",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+                if result.returncode == 0:
+                    used_str, total_str = result.stdout.strip().split(",")
+                    vram_used = float(used_str.strip()) / 1024
+                    vram_total = float(total_str.strip()) / 1024
+                    gpu_percent = round((vram_used / vram_total) * 100, 1) if vram_total > 0 else 0
+        except Exception:
+            pass
+
         # Check LLM status
-        llm_ready = getattr(self.agent, '_llm_ready', False) if self.agent else False
+        llm_ready = getattr(self.agent, "_llm_ready", False) if self.agent else False
         llm_model = self.agent.config.get("llm.model", "--") if self.agent else "--"
-        
+
         return {
             "ram": round(ram_percent, 1),
             "cpu": round(cpu_percent, 1),
+            "gpu": gpu_percent,
+            "vram_used": round(vram_used, 1),
+            "vram_total": round(vram_total, 1),
+            "has_gpu": has_gpu,
             "time": datetime.now().strftime("%H:%M:%S"),
             "llm_ready": llm_ready,
             "llm_model": llm_model,
         }
-    
+
     def _get_models_json(self) -> Dict[str, Any]:
-        """Get available models from Ollama."""
+        """Get available models filtered by tier and settings."""
         try:
             from dumclaw.llm.ollama import OllamaClient
+            from dumclaw.config import Config
+
+            config = Config.load()
+            tier = self.tier.value
+            show_ollama_cloud = config.get("cloud.show_ollama_cloud", False)
+
             client = OllamaClient()
-            models = client.list_models()
-            current_model = self.agent.config.get("llm.model", "") if self.agent else ""
-            
+
+            # Get local models (always)
+            local_models = client.list_local_models()
+
+            # Get cloud models if PRO tier and enabled
+            cloud_models = []
+            if tier == "pro" and show_ollama_cloud:
+                cloud_models = client.list_cloud_models()
+
+            # Combine models
+            all_models = local_models + cloud_models
+            model_names = [m.get("name", "") for m in all_models if m.get("name")]
+
+            # Get current model for this tier
+            current_model = config.get(f"llm.model_{tier}", "")
+            if not current_model:
+                current_model = config.get("llm.model", "")
+
+            # If no current model, use first available
+            if not current_model and model_names:
+                current_model = model_names[0]
+
             return {
                 "current": current_model,
-                "models": [m.get("name", "") for m in models if m.get("name")],
+                "models": model_names,
+                "has_cloud_models": len(cloud_models) > 0,
+                "tier": tier,
             }
         except Exception as e:
             return {
                 "current": "",
                 "models": [],
                 "error": str(e),
+                "has_cloud_models": False,
+                "tier": self.tier.value,
             }
-    
-    def _switch_model(self, model: str) -> bool:
-        """Switch the active model."""
+
+    def _switch_model(self, model: str) -> tuple[bool, str]:
+        """Switch the active model for current tier."""
         try:
-            if self.agent and self.agent.config:
-                self.agent.config.set("llm.model", model)
-                self.agent.config.save()
-                if self.agent.llm_client:
-                    self.agent.llm_client = None  # Reset client
-                return True
-            return False
-        except Exception:
-            return False
-    
+            from dumclaw.config import Config
+
+            config = Config.load()
+            tier = self.tier.value
+
+            # Save to tier-specific key
+            config.set(f"llm.model_{tier}", model)
+            # Also update general model key
+            config.set("llm.model", model)
+            config.save()
+
+            # Reset LLM client if exists
+            if hasattr(self, "_llm_client"):
+                self._llm_client = None
+
+            return True, ""
+        except Exception as e:
+            return False, str(e)
+
     def _get_npub_short(self) -> str:
         """Get shortened npub."""
-        if self.agent and self.agent.nostr_client:
-            npub = self.agent.nostr_client.get_npub()
-            if npub:
-                return f"{npub[:12]}...{npub[-4:]}"
+        return self._get_active_npub()
+
+    def _get_dumclaw_npub(self) -> str | None:
+        """Get Dumclaw's own npub."""
+        if self.agent and self.agent.config:
+            return self.agent.config.get("agent.npub")
+        return None
+
+    def _get_active_npub(self) -> str:
+        """Get the currently displayed npub (shortened)."""
+        view = getattr(self, "_npub_view", "dumclaw")
+
+        if view == "owner":
+            from dumclaw.config import Config
+
+            config = Config.load()
+            npub = (
+                config.get("security.owner_npub") or config.get("security.allowed_npubs", [None])[0]
+            )
+        else:
+            npub = self._get_dumclaw_npub()
+
+        if npub:
+            return f"{npub[:8]}...{npub[-6:]}"
         return "Not set"
-    
+
     def _get_uptime(self) -> str:
         """Get uptime string."""
         if not hasattr(self, "_start_time"):
@@ -560,11 +808,12 @@ Balance privacy with capability.""",
         hours, remainder = divmod(elapsed, 3600)
         minutes, seconds = divmod(remainder, 60)
         return f"{hours}h {minutes}m {seconds}s"
-    
+
     def _get_memory_count(self) -> int:
         """Get the number of memories stored."""
         try:
             from dumclaw.memory.encrypted_store import EncryptedMemoryStore
+
             store = EncryptedMemoryStore()
             conn = sqlite3.connect(str(store.memory_dir / "index.db"))
             cursor = conn.cursor()
@@ -574,11 +823,12 @@ Balance privacy with capability.""",
             return count
         except Exception:
             return 0
-    
+
     def _get_memory_encryption_status(self) -> str:
         """Get memory encryption status."""
         try:
             from dumclaw.memory.encrypted_store import EncryptedMemoryStore
+
             store = EncryptedMemoryStore()
             if store._nip46_signer:
                 return "bunker"
@@ -588,7 +838,7 @@ Balance privacy with capability.""",
                 return "unlocked"
         except Exception:
             return "error"
-    
+
     def _get_relays_json(self) -> List[Dict]:
         """Get relays status as JSON."""
         return [
@@ -600,7 +850,7 @@ Balance privacy with capability.""",
             }
             for url, status in self.relays.items()
         ]
-    
+
     def _get_cron_jobs_json(self) -> List[Dict]:
         """Get cron jobs as JSON."""
         return [
@@ -615,7 +865,7 @@ Balance privacy with capability.""",
             }
             for job in self.cron_jobs
         ]
-    
+
     def _render_control_center(self) -> str:
         """Render the control center HTML."""
         return f"""<!DOCTYPE html>
@@ -886,6 +1136,12 @@ Balance privacy with capability.""",
             box-shadow: 0 0 10px var(--green-glow);
         }}
         
+        .startup-dot.confirmed {{
+            background: var(--green);
+            box-shadow: 0 0 8px var(--green-glow);
+            animation: none;
+        }}
+        
         .startup-dot.error {{
             background: var(--red);
             box-shadow: 0 0 10px var(--red-glow);
@@ -974,6 +1230,10 @@ Balance privacy with capability.""",
             color: var(--orange);
         }}
         
+        .legend-item.vram {{
+            color: #9966cc;
+        }}
+        
         .legend-item.llm {{
             color: var(--text-dim);
         }}
@@ -1051,6 +1311,19 @@ Balance privacy with capability.""",
             padding: 15px;
             background: var(--bg-panel-light);
             border: 1px solid var(--border);
+        }}
+        
+        .npub-toggle:hover {{
+            background: var(--bg-panel-hover);
+        }}
+        
+        .npub-label {{
+            font-size: 0.65rem;
+            color: var(--gold);
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            margin-bottom: 2px;
+            display: none;
         }}
         
         .overview-stat .value {{
@@ -1793,7 +2066,7 @@ Balance privacy with capability.""",
                 <div class="monitor-legend">
                     <span class="legend-item ram">RAM <span id="ram-pct">--</span></span>
                     <span class="legend-item cpu">CPU <span id="cpu-pct">--</span></span>
-                    <span class="legend-item llm" id="llm-status">LLM --</span>
+                    <span class="legend-item vram" id="vram-legend" style="display:none;">VRAM <span id="vram-pct">--</span></span>
                     <span class="legend-item time" id="sys-time">--:--:--</span>
                 </div>
             </div>
@@ -1841,7 +2114,8 @@ Balance privacy with capability.""",
                         <div class="value" id="stat-skills">{len(self.cron_jobs)}</div>
                         <div class="label">Skills</div>
                     </div>
-                    <div class="overview-stat">
+                    <div class="overview-stat npub-toggle" id="npub-container" style="cursor: pointer;">
+                        <div class="npub-label" id="npub-label">Dumclaw</div>
                         <div class="value" id="stat-npub">--</div>
                         <div class="label">Npub</div>
                     </div>
@@ -1967,6 +2241,7 @@ Balance privacy with capability.""",
                 <button class="modal-tab active" data-tab="relays">RELAYS</button>
                 <button class="modal-tab" data-tab="filters">FILTERS</button>
                 <button class="modal-tab" data-tab="nip46">NIP-46</button>
+                <button class="modal-tab" data-tab="cloud">CLOUD</button>
                 <button class="modal-tab" data-tab="privacy">PRIVACY</button>
                 <button class="modal-tab" data-tab="skills">SKILLS</button>
                 <button class="modal-tab" data-tab="logs">LOGS</button>
@@ -2030,7 +2305,17 @@ Balance privacy with capability.""",
             document.getElementById('current-tier').textContent = data.tier.toUpperCase();
             document.getElementById('stat-model').textContent = data.model || '--';
             document.getElementById('stat-memory').textContent = data.memory_entries;
-            document.getElementById('stat-npub').textContent = data.npub ? data.npub.slice(0, 12) + '...' : '--';
+            document.getElementById('stat-npub').textContent = data.npub || '--';
+            document.getElementById('npub-label').textContent = data.npub_label || 'Dumclaw';
+            
+            // Show/hide owner label based on whether owner npub is set
+            const npubLabel = document.getElementById('npub-label');
+            if (data.has_owner) {{
+                npubLabel.style.display = 'inline-block';
+                document.getElementById('npub-container').title = 'Click to toggle between Dumclaw and your npub';
+            }} else {{
+                npubLabel.style.display = 'none';
+            }}
             
             // Memory encryption status
             const memStatus = document.getElementById('memory-status');
@@ -2053,6 +2338,20 @@ Balance privacy with capability.""",
                 btn.classList.toggle('active', btn.dataset.tier === data.tier);
             }});
         }}
+        
+        // Npub Toggle
+        let npubView = 'dumclaw';
+        document.getElementById('npub-container')?.addEventListener('click', async () => {{
+            try {{
+                const res = await fetch('/api/npub/toggle', {{ method: 'POST' }});
+                const data = await res.json();
+                npubView = data.active;
+                document.getElementById('npub-label').textContent = data.active === 'owner' ? 'You' : 'Dumclaw';
+                document.getElementById('stat-npub').textContent = data.npub;
+            }} catch (e) {{
+                console.error('Failed to toggle npub:', e);
+            }}
+        }});
         
         // Model Selector
         function loadModels() {{
@@ -2146,30 +2445,36 @@ Balance privacy with capability.""",
             btn.textContent = conv.classList.contains('collapsed') ? '▶' : '▼';
         }});
         
+        let startupCompleteShown = false;
+        
         function updateStartup(items) {{
+            // Only process if there are actual items
+            if (!items || items.length === 0) return;
+            
             // Find the running step (current action)
             const runningItem = items.find(item => item.status === 'running');
             
             if (runningItem) {{
                 statusDot.className = 'startup-dot running';
                 statusText.textContent = runningItem.name;
-            }} else {{
+            }} else if (!startupCompleteShown) {{
                 // Check if startup is complete
                 const allDone = items.every(item => item.status === 'done');
                 if (allDone) {{
+                    startupCompleteShown = true;
                     statusDot.className = 'startup-dot done';
                     statusText.textContent = 'All systems ready';
-                    // Return to listening after a short delay
+                    // Return to systems check after delay
                     setTimeout(() => {{
-                        statusDot.className = 'startup-dot listening';
-                        statusText.textContent = 'LISTENING';
-                    }}, 2000);
+                        statusDot.className = 'startup-dot confirmed';
+                        statusText.textContent = 'ALL SYSTEMS CHECK';
+                    }}, 5000);
                 }}
             }}
         }}
         
         // System Monitor
-        const graphData = {{ ram: [], cpu: [] }};
+        const graphData = {{ ram: [], cpu: [], vram: [] }};
         const maxDataPoints = 30;
         
         function updateSystemStats() {{
@@ -2181,19 +2486,16 @@ Balance privacy with capability.""",
                     document.getElementById('cpu-pct').textContent = data.cpu + '%';
                     document.getElementById('sys-time').textContent = data.time;
                     
-                    // Update LLM status
-                    const llmEl = document.getElementById('llm-status');
-                    const statusText = document.getElementById('status-text').textContent;
-                    
-                    if (statusText.includes('loading') || statusText.includes('Ollama')) {{
-                        llmEl.textContent = 'LLM loading...';
-                        llmEl.className = 'legend-item llm loading';
-                    }} else if (data.llm_ready) {{
-                        llmEl.textContent = 'LLM OK';
-                        llmEl.className = 'legend-item llm ready';
+                    // Update GPU/VRAM visibility and values
+                    const vramLegend = document.getElementById('vram-legend');
+                    if (data.has_gpu) {{
+                        vramLegend.style.display = 'inline-block';
+                        document.getElementById('vram-pct').textContent = data.gpu + '%';
+                        
+                        // Add to graph
+                        graphData.vram.push(data.gpu);
                     }} else {{
-                        llmEl.textContent = 'LLM --';
-                        llmEl.className = 'legend-item llm';
+                        vramLegend.style.display = 'none';
                     }}
                     
                     // Add to graph data
@@ -2256,6 +2558,20 @@ Balance privacy with capability.""",
                 for (let i = 0; i < graphData.cpu.length; i++) {{
                     const x = (w / maxDataPoints) * i;
                     const y = h - (graphData.cpu[i] / 100) * h;
+                    if (i === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                }}
+                ctx.stroke();
+            }}
+            
+            // Draw VRAM line (purple) - only if GPU detected
+            if (graphData.vram.length > 1) {{
+                ctx.strokeStyle = '#9966cc';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                for (let i = 0; i < graphData.vram.length; i++) {{
+                    const x = (w / maxDataPoints) * i;
+                    const y = h - (graphData.vram[i] / 100) * h;
                     if (i === 0) ctx.moveTo(x, y);
                     else ctx.lineTo(x, y);
                 }}
@@ -2352,25 +2668,22 @@ Balance privacy with capability.""",
                 // Update status bar
                 document.getElementById('current-tier').textContent = tier.toUpperCase();
                 
-                // Send to backend
-                if (ws && ws.readyState === WebSocket.OPEN) {{
-                    ws.send(JSON.stringify({{ action: 'set_tier', tier }}));
-                }}
+                // Send to backend and refresh models
                 fetch('/api/tier', {{
                     method: 'POST',
                     headers: {{ 'Content-Type': 'application/json' }},
                     body: JSON.stringify({{ tier }})
-                }});
-                
-                // Trigger LLM load (space launch effect)
-                statusDot.className = 'startup-dot running';
-                statusText.textContent = 'Ollama loading...';
-                
-                // Make a dummy chat call to trigger LLM load
-                fetch('/api/message', {{
-                    method: 'POST',
-                    headers: {{ 'Content-Type': 'application/json' }},
-                    body: JSON.stringify({{ message: '' }})
+                }})
+                .then(r => r.json())
+                .then(data => {{
+                    if (data.success) {{
+                        // Update model dropdown with new tier's model
+                        if (data.model) {{
+                            document.getElementById('stat-model').textContent = data.model;
+                        }}
+                        // Refresh models list
+                        loadModels();
+                    }}
                 }});
             }});
         }});
@@ -2466,6 +2779,80 @@ Balance privacy with capability.""",
                         </div>
                     </div>
                 `,
+                cloud: `
+                    <div class="settings-group">
+                        <div class="settings-group-title">Custom Endpoint (PRO Tier)</div>
+                        <div class="settings-item">
+                            <span class="settings-label">Provider</span>
+                            <select id="cloud-provider" class="settings-input" style="width: 200px;">
+                                <option value="openrouter">OpenRouter</option>
+                                <option value="groq">Groq</option>
+                                <option value="custom">Custom</option>
+                            </select>
+                        </div>
+                        <div class="settings-item">
+                            <span class="settings-label">Endpoint</span>
+                            <input type="text" id="cloud-endpoint" class="settings-input" placeholder="https://openrouter.ai/api/v1" />
+                        </div>
+                        <div class="settings-item">
+                            <span class="settings-label">API Key</span>
+                            <input type="password" id="cloud-api-key" class="settings-input" placeholder="sk-..." />
+                        </div>
+                        <div class="settings-item">
+                            <span class="settings-label">Enable Cloud</span>
+                            <div class="cron-toggle" id="cloud-enabled-toggle"></div>
+                        </div>
+                    </div>
+                    <div class="settings-group">
+                        <div class="settings-item">
+                            <button class="send-btn" id="cloud-test-btn" style="padding: 8px 15px;">Test Connection</button>
+                            <button class="send-btn" id="cloud-save-btn" style="padding: 8px 15px;">Save</button>
+                        </div>
+                    </div>
+                    <div class="settings-group">
+                        <div class="settings-group-title">Ollama Cloud Models</div>
+                        <div class="settings-item">
+                            <span class="settings-label" style="color: var(--gold);">⚠️ PRO TIER ONLY</span>
+                        </div>
+                        <div class="settings-item">
+                            <span class="settings-label">Show Ollama cloud models</span>
+                            <div class="cron-toggle" id="cloud-ollama-toggle"></div>
+                        </div>
+                        <div class="settings-item">
+                            <span class="settings-value" style="color: var(--text-dim); font-size: 0.65rem;">
+                                Enable to show Ollama :cloud models in dropdown
+                            </span>
+                        </div>
+                    </div>
+                `,
+                security: `
+                    <div class="settings-group">
+                        <div class="settings-group-title">Nostr Identity</div>
+                        <div class="settings-item">
+                            <span class="settings-label">Dumclaw Npub</span>
+                            <span class="settings-value" id="settings-dumclaw-npub" style="font-family: monospace; font-size: 0.75rem;">--</span>
+                        </div>
+                        <div class="settings-item">
+                            <span class="settings-label">Owner Npub</span>
+                            <span class="settings-value" id="settings-owner-npub" style="font-family: monospace; font-size: 0.75rem;">Not set</span>
+                        </div>
+                    </div>
+                    <div class="settings-group">
+                        <div class="settings-group-title">Allowed Npubs</div>
+                        <div id="allowed-npubs-list">
+                            <div class="settings-item">
+                                <span class="settings-label" style="color: var(--text-dim);">No npubs configured</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="settings-group">
+                        <div class="settings-group-title">Add Npub</div>
+                        <div class="settings-item">
+                            <input type="text" class="settings-input" id="add-npub-input" placeholder="npub1..." />
+                            <button class="send-btn" id="add-npub-btn" style="padding: 8px 15px;">ADD</button>
+                        </div>
+                    </div>
+                `,
                 privacy: `
                     <div class="settings-group">
                         <div class="settings-group-title">Privacy Shield</div>
@@ -2510,7 +2897,142 @@ Balance privacy with capability.""",
                 `
             }};
             content.innerHTML = tabs[tab] || '<p>No content</p>';
+            
+            // Load security data when security tab is opened
+            if (tab === 'security') {{
+                loadSecurityData();
+            }}
+            // Load cloud settings when cloud tab is opened
+            if (tab === 'cloud') {{
+                loadCloudSettings();
+            }}
         }}
+        
+        // Cloud tab functions
+        function loadCloudSettings() {{
+            fetch('/api/cloud/settings')
+                .then(r => r.json())
+                .then(data => {{
+                    document.getElementById('cloud-provider').value = data.provider || 'openrouter';
+                    document.getElementById('cloud-endpoint').value = data.endpoint || '';
+                    document.getElementById('cloud-api-key').value = '';
+                    
+                    const enabledToggle = document.getElementById('cloud-enabled-toggle');
+                    enabledToggle.classList.toggle('active', data.enabled);
+                    
+                    const ollamaToggle = document.getElementById('cloud-ollama-toggle');
+                    ollamaToggle.classList.toggle('active', data.show_ollama_cloud);
+                }});
+        }}
+        
+        // Cloud toggle handlers
+        document.addEventListener('click', (e) => {{
+            if (e.target.id === 'cloud-enabled-toggle' || e.target.closest('#cloud-enabled-toggle')) {{
+                const toggle = document.getElementById('cloud-enabled-toggle');
+                toggle.classList.toggle('active');
+            }}
+            if (e.target.id === 'cloud-ollama-toggle' || e.target.closest('#cloud-ollama-toggle')) {{
+                const toggle = document.getElementById('cloud-ollama-toggle');
+                toggle.classList.toggle('active');
+            }}
+            if (e.target.id === 'cloud-test-btn' || e.target.closest('#cloud-test-btn')) {{
+                testCloudConnection();
+            }}
+            if (e.target.id === 'cloud-save-btn' || e.target.closest('#cloud-save-btn')) {{
+                saveCloudSettings();
+            }}
+        }});
+        
+        function testCloudConnection() {{
+            fetch('/api/cloud/test')
+                .then(r => r.json())
+                .then(data => {{
+                    if (data.success) {{
+                        alert('Connection successful! Models: ' + (data.models?.length || 0));
+                    }} else {{
+                        alert('Connection failed: ' + data.error);
+                    }}
+                }});
+        }}
+        
+        function saveCloudSettings() {{
+            const provider = document.getElementById('cloud-provider').value;
+            const endpoint = document.getElementById('cloud-endpoint').value;
+            const apiKey = document.getElementById('cloud-api-key').value;
+            const enabled = document.getElementById('cloud-enabled-toggle').classList.contains('active');
+            const showOllamaCloud = document.getElementById('cloud-ollama-toggle').classList.contains('active');
+            
+            fetch('/api/cloud/settings', {{
+                method: 'POST',
+                headers: {{ 'Content-Type': 'application/json' }},
+                body: JSON.stringify({{
+                    provider,
+                    endpoint,
+                    api_key: apiKey,
+                    enabled,
+                    show_ollama_cloud: showOllamaCloud
+                }})
+            }})
+            .then(r => r.json())
+            .then(data => {{
+                if (data.success) {{
+                    alert('Cloud settings saved!');
+                }} else {{
+                    alert('Failed to save: ' + (data.error || 'Unknown error'));
+                }}
+            }});
+        }}
+        
+        // Security tab functions
+        function loadSecurityData() {{
+            fetch('/api/npubs')
+                .then(r => r.json())
+                .then(data => {{
+                    // Update Dumclaw npub
+                    const dumclawEl = document.getElementById('settings-dumclaw-npub');
+                    if (dumclawEl && data.dumclaw_npub) {{
+                        dumclawEl.textContent = data.dumclaw_npub.slice(0, 16) + '...';
+                    }}
+                    
+                    // Update owner npub
+                    const ownerEl = document.getElementById('settings-owner-npub');
+                    if (ownerEl) {{
+                        if (data.owner_npub) {{
+                            ownerEl.textContent = data.owner_npub.slice(0, 16) + '...';
+                        }} else {{
+                            ownerEl.textContent = 'Not set';
+                            ownerEl.style.color = 'var(--text-dim)';
+                        }}
+                    }}
+                    
+                    // Render allowed npubs list
+                    const listEl = document.getElementById('allowed-npubs-list');
+                    if (listEl && data.allowed_npubs && data.allowed_npubs.length > 0) {{
+                        listEl.innerHTML = data.allowed_npubs.map(npub => `
+                            <div class="settings-item">
+                                <span class="settings-label" style="font-family: monospace; font-size: 0.75rem;">${{npub.slice(0, 16)}}...</span>
+                                <button class="send-btn" style="padding: 4px 10px; font-size: 0.7rem;" onclick="removeNpub('${{npub}}')">REMOVE</button>
+                            </div>
+                        `).join('');
+                    }}
+                }});
+        }}
+        
+        function removeNpub(npub) {{
+            // TODO: Implement remove npub API
+            console.log('Remove npub:', npub);
+        }}
+        
+        // Add npub button handler
+        document.addEventListener('click', (e) => {{
+            if (e.target.id === 'add-npub-btn' || e.target.closest('#add-npub-btn')) {{
+                const input = document.getElementById('add-npub-input');
+                if (input && input.value) {{
+                    console.log('Add npub:', input.value);
+                    input.value = '';
+                }}
+            }}
+        }});
         
         // Cron jobs rendering
         function renderCronJobs(jobs) {{
@@ -2694,15 +3216,15 @@ Balance privacy with capability.""",
     </script>
 </body>
 </html>"""
-    
+
     def set_agent(self, agent):
         """Set the Dumclaw agent instance."""
         self.agent = agent
-    
+
     def run(self):
         """Run the web server."""
         uvicorn.run(self.app, host=self.host, port=self.port, log_level="info")
-    
+
     async def broadcast(self, message: Dict):
         """Broadcast message to all WebSocket clients."""
         for ws in self.websockets:
