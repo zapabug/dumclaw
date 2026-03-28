@@ -354,7 +354,7 @@ class DumclawWeb:
             return JSONResponse(
                 {
                     "enabled": config.get("cloud.enabled", False),
-                    "provider": config.get("cloud.provider", "openrouter"),
+                    "provider": config.get("cloud.provider", "routstr"),
                     "endpoint": config.get("cloud.endpoint", ""),
                     "api_key_set": bool(config.get("cloud.api_key")),
                     "show_ollama_cloud": config.get("cloud.show_ollama_cloud", False),
@@ -2785,6 +2785,7 @@ Balance privacy with capability.""",
                         <div class="settings-item">
                             <span class="settings-label">Provider</span>
                             <select id="cloud-provider" class="settings-input" style="width: 200px;">
+                                <option value="routstr">Routstr</option>
                                 <option value="openrouter">OpenRouter</option>
                                 <option value="groq">Groq</option>
                                 <option value="custom">Custom</option>
@@ -2792,7 +2793,7 @@ Balance privacy with capability.""",
                         </div>
                         <div class="settings-item">
                             <span class="settings-label">Endpoint</span>
-                            <input type="text" id="cloud-endpoint" class="settings-input" placeholder="https://openrouter.ai/api/v1" />
+                            <input type="text" id="cloud-endpoint" class="settings-input" placeholder="https://api.routstr.io" />
                         </div>
                         <div class="settings-item">
                             <span class="settings-label">API Key</span>
@@ -2913,7 +2914,7 @@ Balance privacy with capability.""",
             fetch('/api/cloud/settings')
                 .then(r => r.json())
                 .then(data => {{
-                    document.getElementById('cloud-provider').value = data.provider || 'openrouter';
+                    document.getElementById('cloud-provider').value = data.provider || 'routstr';
                     document.getElementById('cloud-endpoint').value = data.endpoint || '';
                     document.getElementById('cloud-api-key').value = '';
                     

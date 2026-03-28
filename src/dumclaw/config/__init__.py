@@ -41,8 +41,8 @@ DEFAULT_CONFIG = {
     },
     "cloud": {
         "enabled": False,
-        "provider": "openrouter",
-        "endpoint": "https://openrouter.ai/api/v1",
+        "provider": "routstr",
+        "endpoint": "https://api.routstr.io",
         "api_key": None,
         "show_ollama_cloud": False,
     },
