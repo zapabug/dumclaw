@@ -77,8 +77,9 @@ src/dumclaw/
 │                         # (memory retrieval wired ✅)
 │
 ├── llm/
-│   └── ollama.py        # Ollama client ✅
-│                        # (native tool calling)
+│   ├── __init__.py     # Module exports ✅ NEW
+│   └── ollama.py       # OllamaClient ✅ NEW
+│                       # (native tool calling - future)
 │
 ├── memory/
 │   ├── database.py       # Basic SQLite ✅
@@ -125,14 +126,22 @@ message → _process_message() → LLM → memory → reply
 
 ### OllamaClient (`llm/ollama.py`) ✅
 
-Native tool calling supported:
+Basic chat and embeddings:
 ```python
-result = client.chat_with_tools(
-    model='granite4',
-    messages=[...],
-    tools=get_all_tools()
+from dumclaw.llm import OllamaClient
+
+client = OllamaClient()
+models = client.list_models()
+
+response = client.chat(
+    model='granite4:1b',
+    messages=[{'role': 'user', 'content': 'Hello'}]
 )
+
+embeddings = client.embed('nomic-embed-text', 'Hello')
 ```
+
+**Note:** Tool calling and streaming to be added later.
 
 ### Tools (`tools/__init__.py`) ✅ NEW
 
@@ -284,3 +293,33 @@ tar -czf gerald-backup.tar.gz ~/.dumclaw/
 # Import on new machine
 tar -xzf gerald-backup.tar.gz -C ~/
 ```
+
+---
+
+## Web UI v2.0 (Recent Updates)
+
+### Simplified Wizard (3 steps)
+```
+1. Name your assistant (default: Dumclaw)
+2. Persona (default: Professional)
+3. Nostr setup (bunker OR nsec OR skip)
+```
+
+### Default Configuration
+```toml
+[llm]
+model = "granite4:1b"
+
+[nostr]
+relays = ["wss://nip17.com", "wss://relay.primal.net"]
+```
+
+### Key Fixes
+- [x] Fixed status alternating bug (`startupCompleteShown` flag)
+- [x] Fixed model switching (saves to config without agent init)
+- [x] Removed `nsec` from config save (bunker mode)
+
+### Remaining Issues
+- [ ] Bunker button should only be in settings modal
+- [ ] Profile display not implemented (npub/name/picture)
+- [ ] Status should show "ALL SYSTEMS GO" after first LLM response
