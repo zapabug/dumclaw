@@ -11,15 +11,18 @@
 
 | Component | Status | Notes |
 |-----------|--------|-------|
-| Web UI | ✅ Done | npub toggle, VRAM graph, settings modal |
+| Web UI | ✅ Done | npub toggle, VRAM graph, settings modal, cloud tab |
 | CLI | ✅ Done | All commands wired |
 | Wizard | ✅ Done | Arrow-key menus, QR code, 3-step flow |
-| LLM Module | ✅ Done | OllamaClient with lazy imports |
+| LLM Module | ✅ Done | OllamaClient with lazy imports, local/cloud filters |
 | LLM Detection | ✅ Done | Auto-detect providers, recommend models |
 | GPU Detection | ✅ Done | pynvml + nvidia-smi fallback |
 | Memory Storage | ✅ Done | SQLite 3-layer + AES-256-GCM |
 | Security | ✅ Done | allowed_npubs, owner_npub |
 | Nostr Keys | ✅ Done | NostrKeypair, Nip46Signer |
+| Tier System | ✅ Done | DUM/AGENT/PRO with per-tier model selection |
+| Cloud Settings | ✅ Done | Routstr default, custom endpoint config |
+| Chat Processing | ✅ Done | Direct Ollama fallback when no agent |
 
 ---
 
@@ -29,8 +32,11 @@
 
 ### Testing Checklist
 
+- [x] `dumclaw web` → UI loads → chat works
+- [x] Model display shows correct model (not "unknown")
+- [x] Model switching works per tier
+- [x] Tier switching restores tier-specific model
 - [ ] `dumclaw init` → wizard runs → agent created
-- [ ] `dumclaw web` → UI loads → chat works
 - [ ] `dumclaw memory stats` → shows count
 - [ ] Memories encrypted (bunker or local key)
 - [ ] `dumclaw bunker connect` → bunker flow works

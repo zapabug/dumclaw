@@ -1,4 +1,5 @@
 # Dumclaw
+# Dumclaw
 
 **Dumclaw** is a lightweight framework for running autonomous agents on decentralized infrastructure.
 

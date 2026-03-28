@@ -197,8 +197,18 @@ persona = "grumpy"
 [llm]
 provider = "ollama"
 model = "granite4:1b"
+model_dum = "qwen2:1.5b"
+model_agent = "deepseek-coder-v2:16b"
+model_pro = "deepseek-coder-v2:16b"
 embedding_model = "nomic-embed-text"
 ollama_url = "http://localhost:11434"
+
+[cloud]
+enabled = false
+provider = "routstr"  # Nostr-first decentralized AI
+endpoint = "https://api.routstr.io"
+api_key = null
+show_ollama_cloud = false
 
 [memory]
 enabled = true
@@ -276,7 +286,34 @@ response = chat(model='granite4', messages=messages, tools=tools)
 - Relay Status
 - System Overview
 - Tier Slider - DUM/AGENT/PRO
-- Conversation
+- Conversation (with LLM chat)
+- Settings Modal (Cloud, NIP-46, Security, Privacy, Skills tabs)
+
+### Chat Processing
+
+When running `dumclaw web` directly (no agent):
+```python
+# Uses direct OllamaClient when self.agent is None
+llm_client = OllamaClient()
+result = llm_client.chat(model=model, messages=[...])
+response = result.message.content  # Note: SDK returns ChatResponse object
+```
+
+### Cloud Settings
+
+- **Default Provider:** Routstr (Nostr-first decentralized AI)
+- **Endpoints:** Routstr, OpenRouter, Groq, Custom
+- **PRO Tier:** Can access cloud models if enabled
+
+### Tier System
+
+| Tier | Local Models | Cloud Models | Custom Endpoint |
+|------|-------------|--------------|-----------------|
+| DUM | ✅ | ❌ | ❌ |
+| AGENT | ✅ | ❌ | ❌ |
+| PRO | ✅ | ✅ (if toggled) | ✅ (if enabled) |
+
+Models are saved per tier (`model_dum`, `model_agent`, `model_pro`).
 
 ### Setup Flow
 

@@ -566,23 +566,35 @@ class DumclawWeb:
             pass
 
     async def _process_message(self, message: str) -> Dict[str, Any]:
-        """Process a user message through the agent."""
-        if not self.agent:
-            return {"content": "Dumclaw agent not connected.", "type": "error"}
+        """Process a user message through the agent or direct Ollama."""
+        from dumclaw.config import Config
 
-        if not self.agent.llm_client:
-            return {"content": "LLM client not initialized.", "type": "error"}
+        config = Config.load()
+        tier = self.tier.value
+        model = config.get(f"llm.model_{tier}") or config.get("llm.model", "granite4:1b")
+
+        llm_client = None
+
+        if self.agent and self.agent.llm_client:
+            llm_client = self.agent.llm_client
+        else:
+            try:
+                from dumclaw.llm.ollama import OllamaClient
+
+                llm_client = OllamaClient()
+            except Exception as e:
+                return {"content": f"Failed to initialize LLM: {str(e)}", "type": "error"}
 
         try:
-            result = self.agent.llm_client.chat(
-                model=self.agent.config.get("llm.model", "granite4:1b"),
+            result = llm_client.chat(
+                model=model,
                 messages=[
                     {"role": "system", "content": self._get_system_prompt()},
                     {"role": "user", "content": message},
                 ],
             )
 
-            response = result.get("message", {}).get("content", "")
+            response = result.message.content
 
             self.conversation.append(
                 {"role": "assistant", "content": response, "timestamp": datetime.now().isoformat()}
@@ -625,7 +637,8 @@ Balance privacy with capability.""",
             "name": self.agent.config.get("agent.name", "Dumclaw") if self.agent else "Dumclaw",
             "tier": self.tier.value,
             "tier_color": TIER_COLORS.get(self.tier, "#333"),
-            "model": self.agent.config.get("llm.model", "unknown") if self.agent else "unknown",
+            "model": config.get(f"llm.model_{self.tier.value}")
+            or config.get("llm.model", "unknown"),
             "npub": active_npub,
             "npub_view": view,
             "npub_label": "You" if view == "owner" else "Dumclaw",
@@ -2119,21 +2132,6 @@ Balance privacy with capability.""",
                         <div class="value" id="stat-npub">--</div>
                         <div class="label">Npub</div>
                     </div>
-                    <div class="overview-stat">
-                        <button class="setup-btn" id="setup-bunker-btn" style="
-                            background: var(--bg-panel-light);
-                            border: 1px solid var(--border);
-                            color: var(--gold);
-                            padding: 10px 15px;
-                            font-family: 'JetBrains Mono', monospace;
-                            font-size: 0.7rem;
-                            cursor: pointer;
-                            transition: all 0.2s;
-                        ">
-                            Connect Bunker
-                        </button>
-                        <div class="label">Security</div>
-                    </div>
                 </div>
             </div>
             
@@ -2240,7 +2238,7 @@ Balance privacy with capability.""",
             <div class="modal-tabs">
                 <button class="modal-tab active" data-tab="relays">RELAYS</button>
                 <button class="modal-tab" data-tab="filters">FILTERS</button>
-                <button class="modal-tab" data-tab="nip46">NIP-46</button>
+                <button class="modal-tab" data-tab="bunker">BUNKER</button>
                 <button class="modal-tab" data-tab="cloud">CLOUD</button>
                 <button class="modal-tab" data-tab="privacy">PRIVACY</button>
                 <button class="modal-tab" data-tab="skills">SKILLS</button>
@@ -2766,7 +2764,7 @@ Balance privacy with capability.""",
                         </div>
                     </div>
                 `,
-                nip46: `
+                bunker: `
                     <div class="settings-group">
                         <div class="settings-group-title">Signing Mode</div>
                         <div class="settings-item">
@@ -3081,19 +3079,12 @@ Balance privacy with capability.""",
         // Setup Flow
         const setupOverlay = document.getElementById('setup-overlay');
         const setupContent = document.getElementById('setup-content');
-        const setupBunkerBtn = document.getElementById('setup-bunker-btn');
         const setupCloseBtn = document.getElementById('setup-close');
-        
-        function showSetupModal() {{
-            setupOverlay.classList.add('active');
-            startSetup();
-        }}
         
         function hideSetupModal() {{
             setupOverlay.classList.remove('active');
         }}
         
-        setupBunkerBtn.addEventListener('click', showSetupModal);
         setupCloseBtn.addEventListener('click', hideSetupModal);
         setupOverlay.addEventListener('click', (e) => {{
             if (e.target === setupOverlay) hideSetupModal();

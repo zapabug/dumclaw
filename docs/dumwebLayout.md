@@ -40,7 +40,7 @@ DUMCLAW Web UI - Visual Layout
 │  MODALS (overlay)                                               │
 │  ┌──────────────────────────────────────────────────────────┐  │
 │  │ SETTINGS MODAL                                           │  │
-│  │ [General] [Relays] [NIP46] [Privacy] [Skills] [Logs]    │  │
+│  │ [Relays] [Filters] [BUNKER] [Cloud] [Privacy] [Skills] [Logs]    │  │
 │  │                                                          │  │
 │  │  Signing Mode: Bot Keys                                  │  │
 │  │  Bunker URI: [bunker://...]                              │  │
@@ -55,14 +55,17 @@ DUMCLAW Web UI - Visual Layout
 │  └──────────────────────────────────────────────────────────┘  │
 └─────────────────────────────────────────────────────────────────┘
 API Endpoints
-GET  /api/status          → Current status
-GET  /api/models          → Available Ollama models
-POST /api/models/switch   → Switch model (⚠️ BROKEN - "agent not initialized")
-POST /api/message         → Send message to LLM
-POST /api/tier            → Set tier (DUM/AGENT/PRO)
-GET  /api/relays          → Relay status
-GET  /api/startup         → Startup sequence status
-GET  /api/system-stats    → CPU/RAM stats
-GET  /api/conversation    → Message history
-GET  /api/cron-jobs       → Scheduled jobs
-WS   /ws                  → Real-time updates
+GET  /api/status           → Current status (model, tier, uptime)
+GET  /api/models           → Available Ollama models (filtered by tier)
+POST /api/models/switch    → Switch model (saves to tier-specific key) ✅
+POST /api/message          → Send message to LLM ✅
+POST /api/tier             → Set tier (DUM/AGENT/PRO) ✅
+GET  /api/cloud/settings   → Cloud provider config
+POST /api/cloud/settings   → Save cloud provider config
+GET  /api/cloud/test       → Test custom endpoint
+GET  /api/relays           → Relay status
+GET  /api/startup          → Startup sequence status
+GET  /api/system-stats     → CPU/RAM stats
+GET  /api/conversation     → Message history
+GET  /api/memory/search   → Search memories
+WS   /ws                   → Real-time updates
