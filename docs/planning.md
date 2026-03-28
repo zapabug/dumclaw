@@ -16,6 +16,7 @@ The old "LLM is dumb" philosophy is outdated. Modern models (granite4, qwen2.5, 
 | Web UI | ✅ Works | FastAPI + HTML/JS, ambient lighting, tier slider |
 | CLI | ✅ Works | main.py wired up with all commands |
 | LLM Chat | ✅ Works | Ollama client, models load on-demand |
+| LLM Module | ✅ Implemented | `llm/ollama.py` with OllamaClient |
 | Memory Storage | ✅ Works | SQLite storage, embeddings |
 | Gift Wraps | ✅ Works | NIP-17 implemented |
 | Skill Router | ⚠️ Exists | Not wired - may not need it with native tool calling |
@@ -98,6 +99,18 @@ Layer 4: Identity & Values (who is this person)
 - [x] Model/Privacy/Relays: Set in browser UI
 
 **Test:** "remember that time we talked about Portland?" ✅ Works
+
+**Web UI v2.0 (RECENT):**
+- [x] Simplified 3-step wizard (Name → Persona → Nostr)
+- [x] Fixed status alternating bug (`startupCompleteShown` flag)
+- [x] Fixed model switching (just saves to config, no agent init needed)
+- [x] Removed `nsec` from config save (bunker mode doesn't use it)
+- [x] Updated default relays to 2: `["wss://nip17.com", "wss://relay.primal.net"]`
+
+**Remaining Web UI Issues:**
+- [ ] Bunker button on main screen (should only be in settings modal)
+- [ ] Profile display not implemented (npub/name/picture)
+- [ ] Status should show "ALL SYSTEMS GO" after first LLM response
 
 ---
 
