@@ -89,6 +89,14 @@ Layer 4: Identity & Values (who is this person)
 - [x] `/api/memory/search` endpoint
 - [x] Memory search results display
 
+**Wizard Flow (UPDATED):**
+- [x] Step 1: Name your assistant (default: Dumclaw)
+- [x] Step 2: Persona (default: Professional, options: Professional, Friendly, Grumpy)
+- [x] Step 3: Nostr setup (bunker OR nsec OR skip)
+- [x] Relay configuration for bunker
+- [x] QR code bug fixed (self.state initialization order)
+- [x] Model/Privacy/Relays: Set in browser UI
+
 **Test:** "remember that time we talked about Portland?" ✅ Works
 
 ---
