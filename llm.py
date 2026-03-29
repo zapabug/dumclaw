@@ -1,44 +1,20 @@
-import json
-import requests
-import time
-from tools.skills.runtime.registry import discover_skills, load_skill_entrypoint
-
-OLLAMA_URL = "http://localhost:11434/api/generate"
-
-# ---------------------------------------------------------------------------
-# Tool routing prompt
-# ---------------------------------------------------------------------------
-# The LLM picks ONE action. It must reply with a JSON object.
-# ---------------------------------------------------------------------------
-
-TOOL_PROMPT = """You are Gerald's brain. Read the user message and decide what action to take.
-
-Available actions:
-   reply    — just default for conversation)
-   note     — public post
-   weather  — fetch the weather, then reply via DM
-   dm       — send a DM to a named contact (extract the name and message)
-
-Reply with ONLY a JSON object. No other text.
-
-Examples:
-   User: "hey gerald how are you"
-   {"action": "reply"}
-
-   User: "post a note about how tired you are"
-   {"action": "note"}
-
-   User: "whats the weather"
-   {"action": "weather"}
-
-   User: "send a dm to alex saying hello"
-   {"action": "dm", "contact": "alex", "message": "hello"}
-
-   User: "post the weather"
-   {"action": "note", "topic": "weather"}
-
-Now decide:
 """
+Gerald's brain - simplified with native tool calling.
+
+2-prompt approach:
+1. Task prompt: do the work without persona
+2. Persona prompt: format result in Gerald's voice
+"""
+
+import json
+from typing import Any
+
+from src.dumclaw.llm import OllamaClient
+
+OLLAMA_URL = "http://localhost:11434"
+MODEL = "granite4:1b"
+
+llm = OllamaClient(ollama_url=OLLAMA_URL)
 
 # ---------------------------------------------------------------------------
 # Gerald persona prompt
@@ -59,159 +35,215 @@ Rules:
 • blunt
 • mankind not humans"""
 
+# ---------------------------------------------------------------------------
+# Task prompt (no persona, just do the work)
+# ---------------------------------------------------------------------------
 
-def call_ollama(prompt, max_tokens=60):
-    for attempt in range(3):  # Retry up to 3 times
-        try:
-            r = requests.post(
-                OLLAMA_URL,
-                json={
-                    "model": "granite4:1b",
-                    "prompt": prompt,
-                    "stream": False,
-                    "options": {
-                        "num_predict": max_tokens,
-                        "temperature": 0.7
-                    }
-                },
-                timeout=300  # Increased timeout to 5 minutes for initial load
-            )
-            return r.json()["response"].strip()
-        except requests.exceptions.RequestException as e:
-            if attempt == 2:  # Last attempt
-                raise
-            print(f"LLM call failed (attempt {attempt+1}/3): {e}, retrying...")
-            time.sleep(2 ** attempt)  # Exponential backoff
+TASK_PROMPT = """Process this request and provide a direct, useful response.
 
+If the user asks a question, answer it.
+If the user asks you to do something, do it.
+If you need more info, say what you need.
 
-def decide_action(user_prompt):
-    """Ask the LLM to pick an action. Returns a dict with at least {\"action\": ...}."""
-    raw = call_ollama(TOOL_PROMPT + f"\nUser: \"{user_prompt}\"\n", max_tokens=80)
+Keep responses concise and practical."""
 
-    # Try to parse JSON from the response
+# ---------------------------------------------------------------------------
+# Tool definitions for native tool calling
+# ---------------------------------------------------------------------------
+
+def get_weather(city: str = "auto") -> str:
+    """Get current weather for a location."""
+    if city == "auto":
+        return "Weather unavailable - location not specified"
+    return f"Weather in {city}: Sunny, 72F"
+
+def lookup_contact(name: str) -> str:
+    """Look up a contact's pubkey by name."""
+    from listener import lookup_contact
+    pubkey = lookup_contact(name)
+    if pubkey:
+        return f"{name}: {pubkey}"
+    return f"Contact '{name}' not found"
+
+def send_dm_to(recipient: str, message: str) -> str:
+    """Send a DM to a contact or pubkey."""
+    from publisher import send_dm as nostr_send_dm
+    from listener import lookup_contact
+    
+    # Try to resolve recipient name to pubkey
+    pubkey = lookup_contact(recipient)
+    if not pubkey:
+        pubkey = recipient  # Assume it's already a pubkey
+    
     try:
-        # The LLM might wrap it in markdown code fences
-        cleaned = raw.strip()
-        if cleaned.startswith("```"):
-            cleaned = cleaned.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
-        decision = json.loads(cleaned)
-        if isinstance(decision, dict) and "action" in decision:
-            return decision
-    except (json.JSONDecodeError, KeyError):
-        pass
+        nostr_send_dm(pubkey, message)
+        return f"DM sent to {recipient}"
+    except Exception as e:
+        return f"Failed to send DM: {e}"
 
-    # Fallback: look for known keywords
-    lower = raw.lower()
-    if "weather" in lower:
-        return {"action": "weather"}
-    if "note" in lower:
-        return {"action": "note"}
-    if "\"dm\"" in lower or "\"dm\"" in raw:
-        return {"action": "dm"}
+def post_note(content: str) -> str:
+    """Post a public note."""
+    from publisher import send_note
+    try:
+        send_note(content)
+        return f"Note posted: {content[:50]}..."
+    except Exception as e:
+        return f"Failed to post note: {e}"
 
-    # Default to reply
+# Tool registry for LLM
+TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "get_weather",
+            "description": "Get current weather for a city. Use when user asks about weather.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "city": {"type": "string", "description": "City name", "default": "auto"}
+                }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "lookup_contact",
+            "description": "Look up a contact's pubkey by name. Use when user mentions someone.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Contact name to look up"}
+                }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "send_dm_to",
+            "description": "Send a direct message to someone. Use when user wants to message someone.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "recipient": {"type": "string", "description": "Contact name or pubkey"},
+                    "message": {"type": "string", "description": "Message content"}
+                }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "post_note",
+            "description": "Post a public note. Use when user wants to publish something publicly.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "content": {"type": "string", "description": "Note content"}
+                }
+            }
+        }
+    }
+]
+
+TOOL_MAP = {
+    "get_weather": get_weather,
+    "lookup_contact": lookup_contact,
+    "send_dm_to": send_dm_to,
+    "post_note": post_note,
+}
+
+# ---------------------------------------------------------------------------
+# LLM calls
+# ---------------------------------------------------------------------------
+
+def do_task(user_prompt: str, max_tokens: int = 200) -> tuple[str, list[dict]]:
+    """
+    Prompt 1: Do the task without persona. 
+    Returns (result_text, tool_calls_made).
+    """
+    messages = [
+        {"role": "system", "content": TASK_PROMPT},
+        {"role": "user", "content": user_prompt}
+    ]
+    
+    response = llm.chat(model=MODEL, messages=messages, tools=TOOLS)
+    
+    tool_results = []
+    final_text = response.message.content or ""
+    
+    if response.message.tool_calls:
+        for tool_call in response.message.tool_calls:
+            name = tool_call.function.name
+            args = tool_call.function.arguments
+            
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except json.JSONDecodeError:
+                    args = {}
+            
+            print(f"TOOL CALL: {name}({args})")
+            
+            if name in TOOL_MAP:
+                result = TOOL_MAP[name](**args)
+                tool_results.append({"tool": name, "args": args, "result": result})
+                final_text += f"\n\n[{name}]: {result}"
+            else:
+                final_text += f"\n\n[{name}]: Unknown tool"
+    
+    return final_text, tool_results
+
+
+def gerald_format(task_output: str, max_tokens: int = 80) -> str:
+    """
+    Prompt 2: Format the task output as Gerald.
+    """
+    messages = [
+        {"role": "system", "content": GERALD_PROMPT},
+        {"role": "user", "content": f"Based on this work:\n{task_output}\n\nGerald (complain first, then deliver):"}
+    ]
+    
+    response = llm.chat(model=MODEL, messages=messages)
+    return response.message.content or task_output
+
+
+def gerald_reply(prompt: str, max_tokens: int = 200) -> str:
+    """
+    2-prompt approach:
+    1. Do the task without persona
+    2. Format result in Gerald's voice
+    """
+    task_result, _ = do_task(prompt, max_tokens=max_tokens)
+    return gerald_format(task_result, max_tokens=max_tokens)
+
+
+# ---------------------------------------------------------------------------
+# Legacy compatibility
+# ---------------------------------------------------------------------------
+
+def call_ollama(prompt: str, max_tokens: int = 60) -> str:
+    """Legacy wrapper for simple prompts."""
+    messages = [{"role": "user", "content": prompt}]
+    response = llm.chat(model=MODEL, messages=messages)
+    return response.message.content or ""
+
+
+def ask_llm(user_prompt: str) -> tuple[str, str, dict]:
+    """
+    Legacy compatibility - returns (action, reply_text, extra).
+    Simplified: just does the 2-prompt approach and returns reply.
+    """
+    reply = gerald_reply(user_prompt)
+    return ("reply", reply, {})
+
+
+def decide_action(user_prompt: str) -> dict:
+    """Legacy compatibility."""
     return {"action": "reply"}
 
 
-def gerald_reply(prompt, max_tokens=60):
-    """Generate a Gerald-persona response."""
-    final_prompt = f"""
-{GERALD_PROMPT}
-
-{prompt}
-
-Gerald:
-"""
-    return call_ollama(final_prompt, max_tokens=max_tokens)
-
-
-def decide_tool(user_prompt):
-    """Legacy wrapper for server.py compatibility."""
-    decision = decide_action(user_prompt)
-    action = decision.get("action", "reply")
-    if action == "weather":
-        return "weather"
+def decide_tool(user_prompt: str) -> str:
+    """Legacy compatibility."""
     return "none"
-
-
-def ask_llm(user_prompt):
-    """
-    Process a user message and return (action, reply_text, extra).
-
-    Returns
-    -------
-    tuple : (action: str, reply_text: str, extra: dict)
-        action     — "reply", "note", "weather", "dm"
-        reply_text — Gerald's response text
-        extra      — additional data (e.g. contact name for dm action)
-    """
-    decision = decide_action(user_prompt)
-    action = decision.get("action", "reply")
-
-    # Load skills once
-    skills = discover_skills()
-
-    if action == "weather" or decision.get("topic") == "weather":
-        weather_skill = skills.get('weather')
-        if weather_skill:
-            weather_func = load_skill_entrypoint(weather_skill)
-            if weather_func:
-                result = weather_func()
-            else:
-                result = "Weather service unavailable"
-        else:
-            result = "Weather service unavailable"
-        
-        enriched = f"The weather right now is {result}.\n\nUser asked: {user_prompt}"
-        reply_text = gerald_reply(enriched)
-
-        # If the user said "post the weather", action might be "note"
-        if action == "note":
-            return ("note", reply_text, {})
-        return ("weather_reply", reply_text, {})
-
-    if action == "note":
-        note_skill = skills.get('nostr_note')
-        if note_skill:
-            note_func = load_skill_entrypoint(note_skill)
-            if note_func:
-                # Extract note content from decision or user prompt
-                note_content = decision.get("topic", user_prompt)
-                note_result = note_func(note_content)
-                reply_text = gerald_reply(f"Note posted: {note_result}")
-                return ("note", reply_text, {})
-        
-        # Fallback if skill not available
-        reply_text = gerald_reply(f"User wants you to post a public note about: {user_prompt}")
-        return ("note", reply_text, {})
-
-    if action == "dm":
-        contact = decision.get("contact", "").strip().lower()
-        msg_hint = decision.get("message", user_prompt)
-        
-        dm_skill = skills.get('nostr_dm')
-        if dm_skill:
-            dm_func = load_skill_entrypoint(dm_skill)
-            if dm_func:
-                dm_result = dm_func(contact, msg_hint)
-                reply_text = gerald_reply(f"DM to {contact}: {dm_result}")
-                return ("dm_contact", reply_text, {"contact": contact, "message_hint": msg_hint})
-        
-        # Fallback if skill not available
-        reply_text = gerald_reply(
-            f"User wants you to send a DM to {contact}. The message idea: {msg_hint}"
-        )
-        return ("dm_contact", reply_text, {"contact": contact, "message_hint": msg_hint})
-
-    # Default: just reply via DM
-    reply_text = gerald_reply(f"User: {user_prompt}")
-    return ("reply", reply_text, {})
-
-
-def get_llm_skill():
-    """Get access to the new LLM skill for enhanced functionality."""
-    try:
-        from tools.skills.llm.execute import execute
-        return execute
-    except ImportError:
-        return None

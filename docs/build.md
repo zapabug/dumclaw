@@ -196,12 +196,12 @@ persona = "grumpy"
 
 [llm]
 provider = "ollama"
-model = "granite4:1b"
-model_dum = "qwen2:1.5b"
+model = "granite4:1b"  # Set by wizard based on system specs + available models
 model_agent = "deepseek-coder-v2:16b"
 model_pro = "deepseek-coder-v2:16b"
 embedding_model = "nomic-embed-text"
 ollama_url = "http://localhost:11434"
+# model_dum is set dynamically by wizard (no default in config)
 
 [cloud]
 enabled = false
@@ -389,6 +389,9 @@ tar -xzf gerald-backup.tar.gz -C ~/
 - Full untruncated URI displayed under QR
 - Auto-start web option after setup
 - `--defaults` flag for non-interactive mode
+- Detects available Ollama models and selects best for DUM tier
+- If no models available: recommends based on system specs (RAM/VRAM)
+- Skip option generates keys silently (no nsec confirmation for normies)
 
 ### Key Fixes
 - [x] Fixed status alternating bug (`startupCompleteShown` flag)
@@ -396,3 +399,8 @@ tar -xzf gerald-backup.tar.gz -C ~/
 - [x] Removed `nsec` from config save (bunker mode)
 - [x] URI parsing for bunker connections
 - [x] Relay merging from bunker URI
+- [x] Model display matches actual model (sets `model_dum` alongside `model`)
+- [x] Auto-detect available models and select best for DUM tier
+- [x] Skip option generates keys silently (no nsec confirmation)
+- [x] Logs tab shows real model info (dynamic, not hardcoded)
+- [x] Npub display works without agent (reads config directly)

@@ -11,3 +11,5 @@ if not secret:
 
 PRIVATE_KEY = PrivateKey.from_nsec(secret)
 PUBLIC_KEY = PRIVATE_KEY.public_key.hex()
+
+POLLINATIONS_API_KEY = os.getenv("POLLINATIONS_API_KEY", "")

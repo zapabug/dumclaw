@@ -295,21 +295,62 @@ def run_wizard(name: Optional[str] = None, force: bool = False, defaults: bool =
             return
 
     else:
-        # Skip - generate keypair for future use
-        print("\nSkipping advanced setup.")
-        print("Generating a keypair for future use...\n")
-
+        # Skip - generate keypair silently for future use
         keypair = NostrKeypair.generate()
         npub = keypair.npub
         nsec = keypair.nsec
         mode = "web_only"
 
-        print(f"Generated npub: {npub}")
-        print(f"\n{YELLOW}Save this nsec for recovery:{RESET}")
-        print(f"  {nsec}")
-
-        if not confirm("Save your nsec now?", default=False):
-            print("\nSave it before continuing!")
+    # Detect available models and select best for DUM tier
+    default_model = None
+    try:
+        from dumclaw.llm.ollama import OllamaClient
+        from dumclaw.llm.provider import get_system_info, recommend_models
+        
+        client = OllamaClient()
+        available_models = client.list_local_models()
+        model_names = [m.get("name", "") for m in available_models if m.get("name")]
+        
+        if model_names:
+            print(f"\n{GREEN}Detected {len(model_names)} local model(s):{RESET}")
+            for m in model_names:
+                print(f"  - {m}")
+            
+            # Prefer small efficient models for DUM tier
+            preferred_models = ["granite4", "phi3", "phi", "llama3.2:1b", "qwen2:0.5b", "qwen2.5:0.5b"]
+            selected_model = None
+            for preferred in preferred_models:
+                for available in model_names:
+                    if preferred in available.lower():
+                        selected_model = available
+                        break
+                if selected_model:
+                    break
+            
+            # Fall back to first available if no preferred found
+            if not selected_model:
+                selected_model = model_names[0]
+            
+            default_model = selected_model
+            print(f"{GREEN}Selected {default_model} for DUM tier{RESET}")
+        else:
+            # No models available - recommend based on system specs
+            print(f"\n{YELLOW}No local models detected.{RESET}")
+            sys = get_system_info()
+            recommendations = recommend_models(sys)
+            
+            if recommendations:
+                recommended = recommendations[0]
+                default_model = recommended.name
+                print(f"\n{GREEN}Recommended model for your system ({sys.ram_gb}GB RAM, {sys.vram_gb}GB VRAM):{RESET}")
+                print(f"  {recommended.name} ({recommended.size}) - {recommended.description}")
+                print(f"\n{YELLOW}Download with: ollama pull {recommended.name}{RESET}")
+            else:
+                default_model = "granite4:1b"
+                print(f"\n{GREEN}Will use: {default_model}{RESET}")
+    except Exception as e:
+        print(f"\n{YELLOW}Could not detect models: {e}{RESET}")
+        default_model = "granite4:1b"
 
     # Save configuration
     print("\n" + "=" * 50)
@@ -332,7 +373,8 @@ def run_wizard(name: Optional[str] = None, force: bool = False, defaults: bool =
     else:
         config.set("signing.mode", "bot_keys")
 
-    config.set("llm.model", "granite4:1b")
+    config.set("llm.model", default_model)
+    config.set("llm.model_dum", default_model)
     config.set("llm.tier", "dumclaw")
     config.set("privacy.shield_enabled", True)
     config.set("privacy.cloud_escalation", False)
@@ -347,6 +389,7 @@ def run_wizard(name: Optional[str] = None, force: bool = False, defaults: bool =
 Summary:
   Name: {agent_name}
   Persona: {persona}
+  Model: {default_model}
   Mode: {mode}
   Npub: {npub[:20] + "..." if npub else "Not set"}
 """)

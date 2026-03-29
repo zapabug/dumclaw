@@ -8,6 +8,7 @@ import threading
 import queue
 from config import PRIVATE_KEY, PUBLIC_KEY
 from llm import ask_llm
+from publisher import send_dm, send_note
 from tools.skills.runtime.registry import discover_skills, load_skill_entrypoint
 from pynostr.encrypted_dm import EncryptedDirectMessage
 from nip44 import get_conversation_key, decrypt as nip44_decrypt
@@ -318,8 +319,8 @@ def handle_nip04(event):
 
     try:
         print("Decrypting NIP-04 DM...")
-        dm = EncryptedDirectMessage.from_event_dict(event)
-        plaintext = dm.decrypt(PRIVATE_KEY)
+        dm = EncryptedDirectMessage.from_event(event)
+        plaintext = dm.decrypt(PRIVATE_KEY.hex())
         print(f"DM from {sender[:16]}...: {plaintext}")
         # Enqueue instead of blocking
         command_queue.put((sender, plaintext))

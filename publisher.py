@@ -11,7 +11,7 @@ from pynostr.key import PrivateKey
 
 from nip44 import get_conversation_key, encrypt as nip44_encrypt
 
-RELAY_PUBLIC = "wss://relay.snort.social"
+RELAY_PUBLIC = "wss://relay.primal.net"
 
 publish_queue = queue.Queue()
 publisher_ws = None

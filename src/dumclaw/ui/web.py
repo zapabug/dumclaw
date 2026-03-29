@@ -793,7 +793,9 @@ Balance privacy with capability.""",
         """Get Dumclaw's own npub."""
         if self.agent and self.agent.config:
             return self.agent.config.get("agent.npub")
-        return None
+        from dumclaw.config import Config
+        config = Config.load()
+        return config.get("agent.npub")
 
     def _get_active_npub(self) -> str:
         """Get the currently displayed npub (shortened)."""
@@ -2371,7 +2373,8 @@ Balance privacy with capability.""",
                             item.addEventListener('click', () => switchModel(item.dataset.model));
                         }});
                     }} else {{
-                        list.innerHTML = '<div class="model-item loading">Loading models...</div>';
+                        list.innerHTML = '<div class="model-item loading" style="color: var(--warning);">No models - Download one first</div>';
+                        current.textContent = 'None';
                     }}
                 }});
         }}
@@ -2884,14 +2887,10 @@ Balance privacy with capability.""",
                 `,
                 logs: `
                     <div class="settings-group">
-                        <div class="settings-group-title">Recent Logs</div>
-                        <pre style="font-size: 0.7rem; color: var(--text-dim); white-space: pre-wrap;">
-[10:23:45] INFO: Dumclaw initialized
-[10:23:46] INFO: Connecting to Ollama...
-[10:23:47] INFO: Model loaded: granite4:1b
-[10:23:48] INFO: Connecting to relays...
-[10:23:49] INFO: Ready
-                        </pre>
+                        <div class="settings-group-title">System Info</div>
+                        <div id="logs-content" style="font-size: 0.75rem; color: var(--text-dim);">
+                            Loading...
+                        </div>
                     </div>
                 `
             }};
@@ -2905,6 +2904,47 @@ Balance privacy with capability.""",
             if (tab === 'cloud') {{
                 loadCloudSettings();
             }}
+            // Load logs/system info when logs tab is opened
+            if (tab === 'logs') {{
+                loadLogsData();
+            }}
+        }}
+        
+        function loadLogsData() {{
+            const logsEl = document.getElementById('logs-content');
+            if (!logsEl) return;
+            
+            Promise.all([
+                fetch('/api/status').then(r => r.json()),
+                fetch('/api/models').then(r => r.json())
+            ]).then(([status, models]) => {{
+                const now = new Date();
+                const time = now.toTimeString().slice(0, 8);
+                
+                const currentModel = status.model || 'unknown';
+                const tier = status.tier || 'dum';
+                const uptime = status.uptime || '0h 0m 0s';
+                const availableModels = models.models || [];
+                const modelsList = availableModels.map(m => 
+                    `<li>${{m}}${{m === currentModel ? ' (active)' : ''}}</li>`
+                ).join('');
+                
+                logsEl.innerHTML = `<pre style="margin: 0; line-height: 1.6;">
+[${{time}}] INFO: Dumclaw initialized
+[${{time}}] INFO: Current tier: ${{tier.toUpperCase()}}
+[${{time}}] INFO: Model in use: ${{currentModel}}
+[${{time}}] INFO: Available models: ${{availableModels.length}}
+[${{time}}] INFO: Uptime: ${{uptime}}
+</pre>
+<div style="margin-top: 10px;">
+    <strong style="color: var(--text);">Available Models:</strong>
+    <ul style="margin: 5px 0; padding-left: 20px; color: var(--text-dim);">
+        ${{modelsList}}
+    </ul>
+</div>`;
+            }}).catch(err => {{
+                logsEl.innerHTML = '<p style="color: var(--text-dim);">Failed to load system info</p>';
+            }});
         }}
         
         // Cloud tab functions

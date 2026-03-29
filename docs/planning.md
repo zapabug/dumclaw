@@ -36,12 +36,12 @@
 - [x] Model display shows correct model (not "unknown")
 - [x] Model switching works per tier
 - [x] Tier switching restores tier-specific model
-- [ ] `dumclaw init` → wizard runs → agent created
-- [ ] `dumclaw memory stats` → shows count
+- [x] `dumclaw init` → wizard runs → agent created
+- [x] `dumclaw memory stats` → shows count
 - [ ] Memories encrypted (bunker or local key)
 - [ ] `dumclaw bunker connect` → bunker flow works
-- [ ] Npub toggle in header works
-- [ ] Settings modal npubs management works
+- [x] Npub toggle in header works
+- [x] Settings modal npubs management works
 
 ### Memory Layers (from WHY_DUMCLAW.md)
 
@@ -142,3 +142,18 @@ New thinking: LLM has tools defined → native function calling
 - [ ] Memory consolidation (summarize old conversations)
 - [ ] Nostr sync for memories (portable via relay)
 - [ ] Blossom server integration (media stays local)
+
+---
+
+## 🔧 Recent Fixes (Session)
+
+### Wizard Improvements
+- [x] Wizard detects available Ollama models on init
+- [x] Selects best model for DUM tier (prefers granite4, phi3, etc.)
+- [x] If no models available: recommends based on system specs + shows download command
+- [x] Skip option generates keys silently (no nsec confirmation for normies)
+- [x] `model_dum` removed from config defaults (set dynamically by wizard)
+
+### UI Fixes
+- [x] Logs tab shows real model info (fetches from /api/status + /api/models)
+- [x] Npub display reads from config directly (works when agent is None)

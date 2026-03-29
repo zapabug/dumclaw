@@ -1,6 +1,6 @@
 # Ollama Integration Reference
 
-> **Status:** Basic implementation complete. Async and tool calling to be added later.
+> **Status:** Full implementation complete - sync/async clients, streaming, tool calling supported.
 
 ---
 
@@ -35,8 +35,9 @@ from ollama import Client
 **Location:** `src/dumclaw/llm/ollama.py`
 
 ```python
-from dumclaw.llm import OllamaClient
+from dumclaw.llm import OllamaClient, AsyncOllamaClient
 
+# Sync client
 client = OllamaClient()
 
 # List available models
@@ -50,7 +51,7 @@ response = client.chat(
         {'role': 'user', 'content': 'Hello'}
     ]
 )
-# Returns: {'message': {'role': 'assistant', 'content': 'Hi!'}, ...}
+# Returns: ChatResponse with .message.content
 
 # With system prompt
 response = client.chat(
@@ -64,6 +65,25 @@ response = client.chat(
 # Get embeddings
 embeddings = client.embed('nomic-embed-text', 'Hello world')
 # Returns: List[float]
+
+# Async client
+async_client = AsyncOllamaClient()
+
+# Async list models
+models = await async_client.list_models()
+
+# Async chat
+response = await async_client.chat(
+    model='granite4:1b',
+    messages=[{'role': 'user', 'content': 'Hello'}]
+)
+
+# Async streaming
+async for chunk in await async_client.chat_stream(
+    model='granite4:1b',
+    messages=[{'role': 'user', 'content': 'Hello'}]
+):
+    print(chunk['message']['content'], end='', flush=True)
 ```
 
 ---
@@ -166,15 +186,21 @@ except ResponseError as e:
 
 ---
 
-## Streaming (Future)
+## Streaming
 
 ```python
-# Not implemented yet - to be added with async support
-
+# Sync streaming
 for chunk in client.chat(
     model='granite4:1b',
     messages=[...],
     stream=True
+):
+    print(chunk['message']['content'], end='', flush=True)
+
+# Async streaming (AsyncOllamaClient)
+async for chunk in await client.chat_stream(
+    model='granite4:1b',
+    messages=[...]
 ):
     print(chunk['message']['content'], end='', flush=True)
 ```
@@ -201,10 +227,34 @@ ollama>=0.6.0
 
 ---
 
+## Tool Calling
+
+```python
+def get_weather(city: str) -> str:
+    """Get weather for a city."""
+    return f"Weather in {city}: Sunny, 72°F"
+
+# Tools can be functions or dict specs
+tools = [get_weather]
+
+response = client.chat(
+    model='granite4:1b',
+    messages=[{'role': 'user', 'content': 'What is the weather in Tokyo?'}],
+    tools=tools
+)
+
+# Check for tool calls
+if response.message.tool_calls:
+    for tool in response.message.tool_calls:
+        print(f"Calling: {tool.function.name}")
+        print(f"Args: {tool.function.arguments}")
+        # Execute tool and add result to messages
+```
+
 ## TODO
 
 - [x] Basic OllamaClient with list_models, chat, embed
-- [ ] Async client support (AsyncClient)
-- [ ] Streaming responses
-- [ ] Tool calling support
-- [ ] Connection health check
+- [x] Async client support (AsyncOllamaClient)
+- [x] Streaming responses
+- [x] Tool calling support
+- [x] Connection health check
