@@ -2,15 +2,14 @@
 Gmstr Skill - Good Morning/Good Night to Nostr
 
 Flow:
-1. Python: fetch/sort posts by zaps (find top zapped)
-2. Gerald LLM #1: interpret top post → image prompt
-3. Pollinations.ai: generate image (with retry logic)
-4. Gerald LLM #2: comment on results → final gm/gn text
-5. Post to Nostr
+1. Python: fetch/sort posts by zaps
+2. Gerald LLM: analyze posts → gm/gn text
+3. Post to Nostr
 """
 
 import json
 import random
+import subprocess
 import time
 import websocket
 import requests
@@ -34,7 +33,6 @@ CONTACTS_FILE = SKILL_DIR.parent.parent / "contacts.json"
 MEMORY_DB = DATA_DIR / "memory.db"
 
 ADMIN_NPUB = "04c915daefee38317fa734444acee390a8269fe5810b2241e5e6dd343dfbecc9"
-RELAY_URL = "wss://relay.primal.net"
 
 PERCHANCE_API = "https://image-generation.perchance.org/api/generate"
 PERCHANCE_DOWNLOAD = "https://image-generation.perchance.org/api/downloadTemporaryImage"
@@ -90,39 +88,45 @@ def save_last_post(post_type: str, event_id: str, timestamp: int):
 def fetch_admin_posts(since: int) -> list[dict]:
     admin_npub = get_admin_npub()
     results = []
+    relays = ["wss://relay.primal.net", "wss://nos.lol", "wss://relay.damus.io"]
 
-    try:
-        ws = websocket.create_connection(RELAY_URL, timeout=10)
-        
-        subscription_id = f"gmstr-{int(time.time())}"
-        subscribe_msg = json.dumps([
-            "REQ",
-            subscription_id,
-            {
-                "authors": [admin_npub],
-                "kinds": [1],
-                "since": since,
-                "limit": 50
-            }
-        ])
-        
-        ws.send(subscribe_msg)
-        
-        while True:
-            msg = ws.recv()
-            if msg == "EOSE":
+    for relay_url in relays:
+        try:
+            print(f"  Fetching from {relay_url}...")
+            
+            req = json.dumps([
+                "REQ",
+                "gmstr",
+                {
+                    "authors": [admin_npub],
+                    "kinds": [1],
+                    "since": since,
+                    "limit": 50
+                }
+            ]) + "\nCLOSED\n"
+            
+            proc = subprocess.run(
+                ["websocat", "-n1", "--", relay_url],
+                input=req,
+                capture_output=True,
+                text=True,
+                timeout=30
+            )
+            
+            for line in proc.stdout.strip().split("\n"):
+                if line.startswith("[\"EVENT"):
+                    try:
+                        event_data = json.loads(line)[2]
+                        results.append(event_data)
+                    except:
+                        pass
+            
+            if results:
+                print(f"  Got {len(results)} posts")
                 break
-            if msg.startswith("EVENT"):
-                try:
-                    event_data = json.loads(msg)[1]
-                    results.append(event_data)
-                except:
-                    pass
-        
-        ws.close()
-        
-    except Exception as e:
-        print(f"Fetch error: {e}")
+                
+        except Exception as e:
+            print(f"  Error: {e}")
 
     return results
 
@@ -241,39 +245,61 @@ Respond with just the text, no quotes."""
     return f"Ugh. {time_context}. Another day humanity needs me. ⚡️ zap or it didn't happen. {post_type}."
 
 
-def comment_on_results(top_post: dict, image_prompt: str, image_generated: bool, post_type: str) -> str:
-    """Gerald LLM #2: comment on results → final gm/gn text."""
-    print("  [LLM #2] Creating Gerald comment...")
+def comment_on_results(top_post: dict, posts: list[dict], post_type: str) -> tuple[str, str | None]:
+    """Gerald LLM: analyze posts → gm/gn comment + top post event id.
+    
+    Returns: (gmgn_text, top_post_event_id)
+    """
+    print("  [LLM] Analyzing posts for sentiment...")
     time_context = "morning" if post_type == "gm" else "night"
-    top_content = top_post.get('content', '')[:100]
-    zaps = top_post.get("zap_count", 0)
+    top_event_id = top_post.get("id")
     
-    is_euphoric = top_post.get("is_euphoric", False)
-    vibe = "euphoric" if is_euphoric else " vibes"
+    if not posts:
+        print("  No posts found, using generic greeting")
+        return f"gm {post_type}. ⚡️", None
+
+    post_summaries = []
+    for i, post in enumerate(posts[:8]):
+        content = post.get('content', '')[:120]
+        post_summaries.append(f"{i+1}. {content}")
+
+    posts_text = "\n".join(post_summaries)
     
-    prompt = f"""Gerald, create a gm/gn comment:
+    top_content = top_post.get('content', '')[:200] if top_post else ""
+    
+    prompt = f"""Gerald, you're a reluctant observer. Look at what your admin has been posting and give a brief commentary on the vibe/sentiment.
 
-- Type: {post_type.upper()} (good {time_context})
-- Admin post: "{top_content}..."
-- Zaps: {zaps}
-- Image: {"OK" if image_generated else "blocked"}
+Recent posts:
+{posts_text}
 
-Style: Grumpy, 1-3 sentences, complaint first, end with {post_type}, add ⚡️ or zap
+Top post (most zapped):
+"{top_content[:150]}..."
 
-Example: "Ugh. Another day. {top_content[:40]}... has me feeling{vibe}. ⚡️ zap if you feel it. {post_type}."
+Create a gm/gn ({post_type.upper()}) that:
+- Comments on what they're talking about / the vibe (bullish? bearish? excited? bored?)
+- Is reluctantly observational, not complaining about work
+- 1-3 short sentences
+- Keeps it real, maybe a little sarcasm but focused on content
+- Ends with "{post_type}"
+- Include ⚡️ or zap
+
+Examples:
+- "Seems like Nostr is pretty bullish today. That top post is wild. ⚡️ gm."
+- "Admin's been talking about [topic]. The vibe is... whatever. ⚡️ gm."
+- "Nothing crazy happening. Just vibes. ⚡️ {post_type}."
 
 Reply with just the text:"""
 
     try:
         response = call_ollama(prompt, max_tokens=100)
-        if response and len(response) > 10:
+        if response and len(response) > 5:
             result = response.strip()
-            print(f"  [LLM #2] Gerald: {result[:70]}...")
-            return result
+            print(f"  [LLM] Gerald: {result[:80]}...")
+            return result, top_event_id
     except Exception as e:
-        print(f"  [LLM #2] Error: {e}")
+        print(f"  [LLM] Error: {e}")
     
-    return f"Ugh. {time_context}. Another day humanity needs me. ⚡️ zap if you feel it. {post_type}."
+    return f"gm {post_type}. ⚡️", top_event_id
 
 
 def get_perchance_key() -> str:
@@ -349,20 +375,23 @@ def generate_image(prompt: str) -> tuple[str | None, str | None]:
     return None, None
 
 
-def post_gmgn(post_type: str, text: str, image_info: tuple[str | None, str | None] | None) -> str:
+def post_gmgn(post_type: str, text: str, reply_to: str | None = None, image_url: str | None = None) -> str:
     content = text
     
-    if image_info:
-        image_path, image_url = image_info
-        if image_url:
-            content += f"\n\n{image_url}"
+    if image_url:
+        content += f"\n\n{image_url}"
+
+    tags = []
+    if reply_to:
+        tags.append(["e", reply_to, "", "reply"])
 
     send_note(content)
 
     event = Event(
         kind=1,
         content=text,
-        pubkey=PUBLIC_KEY
+        pubkey=PUBLIC_KEY,
+        tags=tags
     )
     event.sign(PRIVATE_KEY.hex())
 
@@ -388,35 +417,24 @@ def runGmstr(post_type: str | None = None) -> dict:
 
     start_publisher()
 
-    # Step 1: Get last gm/gn time
-    print("\n[1/5] Getting last post time...")
-    last_time = get_last_post_time(post_type)
-    if last_time == 0:
-        last_time = int(time.time()) - 86400 * 3  # Default: last 3 days
+    # Step 1: Fetch recent posts (look back 3 days for content to analyze)
+    print("\n[1/3] Fetching recent posts...")
+    last_time = int(time.time()) - 86400 // 2  # 12 hours
     print(f"  Fetching posts since: {datetime.fromtimestamp(last_time)}")
 
     # Step 2: Fetch posts
-    print("\n[2/5] Fetching posts from relay...")
+    print("\n[2/3] Fetching posts from relay...")
     posts = fetch_admin_posts(last_time)
     print(f"  Found {len(posts)} posts")
 
-    # Step 3: Sort by zaps (Python) + LLM #1 interpret
-    print("\n[3/5] Sorting by zaps + Gerald LLM #1...")
+    # Step 3: Sort by zaps + Gerald LLM
+    print("\n[3/3] Gerald analyzing posts...")
     top_post = sort_by_zaps(posts)
-    image_prompt = interpret_for_image(top_post, post_type)
+    final_text, top_event_id = comment_on_results(top_post, posts, post_type)
 
-    # Step 4: Generate image (Pollinations)
-    print("\n[4/5] Generating image via Pollinations.ai...")
-    image_path, image_url = generate_image(image_prompt)
-    image_generated = image_path is not None
-
-    # Step 5: LLM #2 comment on results
-    print("\n[5/5] Gerald LLM #2 commenting on results...")
-    final_text = comment_on_results(top_post, image_prompt, image_generated, post_type)
-
-    # Post to Nostr
+    # Post to Nostr with reference to top post
     print("\n[POSTING] Posting to Nostr...")
-    event_id = post_gmgn(post_type, final_text, (image_path, image_url))
+    event_id = post_gmgn(post_type, final_text, reply_to=top_event_id)
 
     print(f"\n{'='*50}")
     print("DONE!")
@@ -425,7 +443,6 @@ def runGmstr(post_type: str | None = None) -> dict:
     return {
         "type": post_type,
         "text": final_text,
-        "image": image_path,
         "event_id": event_id,
         "posts_analyzed": len(posts),
         "top_zaps": top_post.get("zap_count", 0)
