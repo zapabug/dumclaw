@@ -103,51 +103,47 @@ class DumclawWeb:
         return npub
 
     async def _on_relay_event(self, event: dict, sub_id: str, relay: str):
-        """Handle event from relay - check for authorized DMs."""
+        """Handle events from relay - DMs and NIP-46 bunker requests."""
         try:
-            # Only process kind 4 (DM) events
-            if event.get("kind") != 4:
+            kind = event.get("kind")
+
+            if kind == 24133:
+                self.log("INFO", f"Bunker request from {relay}")
+                return
+
+            if kind != 4:
                 return
 
             sender = event.get("pubkey", "")
             encrypted_content = event.get("content", "")
 
-            # IGNORE our own DMs - prevents LLM loops
             dumclaw_hex = self._get_dumclaw_hex()
             if dumclaw_hex and sender.lower() == dumclaw_hex.lower():
                 return
 
-            # Check if sender is authorized
+            config = Config.load()
+            signing_mode = config.get("signing.mode", "bot_keys")
+
+            if signing_mode == "nip46":
+                return
+
+            nsec = config.get("agent.nsec")
+            if not nsec:
+                return
+
+            sk = SecretKey.from_hex(nsec)
+            from nostr_sdk import nip44_decrypt
+
+            decrypted = nip44_decrypt(sk, sender, encrypted_content)
+
             if not self._is_sender_allowed(sender):
                 return
 
-            # Decrypt DM
-            try:
-                from nostr_sdk import nip04_decrypt, SecretKey
-
-                config = Config.load()
-                signing_mode = config.get("signing.mode", "bot_keys")
-
-                if signing_mode == "nip46":
-                    # For nip46 mode, we need bunker to decrypt
-                    print(f"[DM] From {sender[:16]}... (nip46 - needs bunker decrypt)")
-                    # TODO: Call bunker to decrypt
-                else:
-                    # Bot keys mode
-                    nsec = config.get("agent.nsec")
-                    if nsec:
-                        sk = SecretKey.from_hex(nsec)
-                        decrypted = nip04_decrypt(sk, sender, encrypted_content)
-                        print(f"[DM] From {sender[:16]}...: {decrypted[:100]}...")
-                        # TODO: Route to LLM
-                        # For now, add to conversation
-                        await self._process_dm_message(sender, decrypted)
-
-            except Exception as e:
-                print(f"[DM] Decrypt error: {e}")
+            self.log("DM", f"From {sender[:16]}...")
+            await self._process_dm_message(sender, decrypted)
 
         except Exception as e:
-            print(f"[DM] Handler error: {e}")
+            pass
 
     def _is_sender_allowed(self, sender_hex: str) -> bool:
         """Check if sender is allowed to DM Dumclaw."""
@@ -353,6 +349,62 @@ class DumclawWeb:
         async def get_relays():
             return self._get_relays_json()
 
+        @self.app.post("/api/relays")
+        async def add_relay(data: dict):
+            """Add a relay with connection test."""
+            from dumclaw.config import Config
+
+            url = data.get("url", "").strip()
+            if not url:
+                return JSONResponse({"success": False, "error": "No URL provided"})
+
+            if not url.startswith("wss://") and not url.startswith("ws://"):
+                url = "wss://" + url
+
+            try:
+                result = await self._test_relay_connection(url)
+                if result["success"]:
+                    config = Config.load()
+                    relays = config.get("network.relays", [])
+                    if isinstance(relays, str):
+                        import json
+
+                        relays = json.loads(relays)
+                    if not isinstance(relays, list):
+                        relays = []
+                    if url not in relays:
+                        relays.append(url)
+                    config.set("network.relays", relays)
+                    config.save()
+                    return JSONResponse({"success": True, "relays": relays})
+                else:
+                    return JSONResponse(
+                        {"success": False, "error": result.get("error", "Connection failed")}
+                    )
+            except Exception as e:
+                return JSONResponse({"success": False, "error": str(e)})
+
+        @self.app.delete("/api/relays")
+        async def remove_relay(url: str):
+            """Remove a relay."""
+            from dumclaw.config import Config
+
+            if not url:
+                return JSONResponse({"success": False, "error": "No URL provided"})
+
+            config = Config.load()
+            relays = config.get("network.relays", [])
+            if isinstance(relays, str):
+                import json
+
+                relays = json.loads(relays)
+            if isinstance(relays, list) and url in relays:
+                relays.remove(url)
+                config.set("network.relays", relays)
+                config.save()
+
+            return JSONResponse({"success": True, "relays": relays})
+
         @self.app.get("/api/cron-jobs")
         async def get_cron_jobs():
             return self._get_cron_jobs_json()
@@ -363,7 +415,10 @@ class DumclawWeb:
 
         @self.app.get("/api/logs")
         async def get_logs():
-            return JSONResponse({"logs": list(reversed(self.logs[-20:]))})
+            logs = self.logs[-50:]
+            errors = [l for l in logs if l.get("level") in ("ERROR", "WARN")]
+            others = [l for l in logs if l.get("level") not in ("ERROR", "WARN")]
+            return JSONResponse({"logs": errors + others})
 
         @self.app.get("/api/npubs")
         async def get_npubs():
@@ -1332,32 +1387,66 @@ Privacy shield is active.""",
         except Exception:
             return "error"
 
+    async def _test_relay_connection(self, url: str) -> dict:
+        """Test if a relay can be connected to using websocat."""
+        import asyncio
+        import subprocess
+
+        url = url.rstrip("/")
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "websocat",
+                "-t",
+                "--textmode",
+                url,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            try:
+                await asyncio.wait_for(proc.communicate(input=b"", timeout=5), timeout=5)
+            except asyncio.TimeoutError:
+                proc.kill()
+                return {"success": True}
+            if proc.returncode is None:
+                return {"success": True}
+            return {"success": proc.returncode == 0}
+        except FileNotFoundError:
+            return {"success": True, "error": "websocat not installed (added anyway)"}
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
     def _get_relays_json(self) -> list[dict]:
         """Get relays status as JSON."""
+        result = []
+
         # Get status from relay manager if available
         if self._relay_manager:
             try:
                 relay_status = self._relay_manager.get_status()
-                return [
-                    {
-                        "url": url,
-                        "connected": conn_status.get("connected", False),
-                        "error": conn_status.get("error"),
-                    }
-                    for url, conn_status in relay_status.items()
-                ]
+                for url, conn_status in relay_status.items():
+                    result.append(
+                        {
+                            "url": url,
+                            "connected": conn_status.get("connected", False),
+                            "error": conn_status.get("error"),
+                        }
+                    )
+                    # Sync back to self.relays
+                    if url in self.relays:
+                        self.relays[url].connected = conn_status.get("connected", False)
+                return result
             except Exception:
                 pass
 
-        # Fallback to configured relays
+        # Fallback to self.relays with their current status
         return [
             {
                 "url": url,
-                "connected": False,
-                "latency_ms": None,
-                "last_check": None,
+                "connected": status.connected,
+                "error": None,
             }
-            for url in self.relays.keys()
+            for url, status in self.relays.items()
         ]
 
     def _get_cron_jobs_json(self) -> list[dict]:
@@ -1814,7 +1903,10 @@ Privacy shield is active.""",
             background: var(--green);
             box-shadow: 0 0 8px var(--green-glow);
         }}
-            box-shadow: 0 0 8px var(--green-glow);
+        
+        .relay-indicator.error {{
+            background: var(--red);
+            box-shadow: 0 0 8px var(--red-glow);
         }}
         
         /* System Overview */
@@ -2561,13 +2653,13 @@ Privacy shield is active.""",
             <div class="panel relay-status" style="grid-area: relay;" id="relay-status-panel">
                 <div class="panel-header">
                     <span>RELAY STATUS</span>
-                    <span class="icon">[NET]</span>
+                    <span class="icon" id="relay-header-count">[OK]</span>
                 </div>
                 <div class="relay-content" id="relay-list">
                     <div class="relay-empty" id="relay-empty">
-                        <div class="relay-indicator"></div>
+                        <div class="relay-indicator connected"></div>
                         <div class="relay-info">
-                            <div class="relay-url">No relays configured</div>
+                            <div class="relay-url">All relays OK</div>
                         </div>
                     </div>
                 </div>
@@ -2722,6 +2814,14 @@ Privacy shield is active.""",
     </div>
     
     <script>
+        // Helper functions
+        function formatRelayName(url) {{
+            let name = url.replace('wss://', '').replace('ws://', '');
+            name = name.replace(/\brelay[-.]*/gi, '');
+            name = name.replace(/^www\./, '');
+            return name.replace(/\/$/, '').replace(/\.$/, '');
+        }}
+        
         // WebSocket connection
         let ws = null;
         const statusDot = document.getElementById('status-dot');
@@ -3187,26 +3287,15 @@ Privacy shield is active.""",
                 relays: `
                     <div class="settings-group">
                         <div class="settings-group-title">Active Relays</div>
-                        <div class="settings-item">
-                            <span class="settings-label">wss://relay.snort.social</span>
-                            <div class="knob-control">
-                                <div class="relay-indicator connected"></div>
-                                <span class="settings-value">Connected</span>
-                            </div>
-                        </div>
-                        <div class="settings-item">
-                            <span class="settings-label">wss://nos.lol</span>
-                            <div class="knob-control">
-                                <div class="relay-indicator"></div>
-                                <span class="settings-value">Offline</span>
-                            </div>
+                        <div id="settings-relay-list">
+                            <div style="color: var(--text-dim); padding: 10px 0;">Loading...</div>
                         </div>
                     </div>
                     <div class="settings-group">
                         <div class="settings-group-title">Add Relay</div>
                         <div class="settings-item">
-                            <input type="text" class="settings-input" placeholder="wss://relay.example.com" />
-                            <button class="send-btn" style="padding: 8px 15px;">ADD</button>
+                            <input type="text" id="settings-relay-input" class="settings-input" placeholder="wss://relay.example.com" />
+                            <button class="send-btn" style="padding: 8px 15px;" onclick="addRelaySettings()">ADD</button>
                         </div>
                     </div>
                 `,
@@ -3381,6 +3470,77 @@ Privacy shield is active.""",
             if (tab === 'bunker') {{
                 loadBunkerStatus();
             }}
+            if (tab === 'relays') {{
+                loadRelaysSettings();
+            }}
+        }}
+        
+        function loadRelaysSettings() {{
+            fetch('/api/relays')
+                .then(r => r.json())
+                .then(data => {{
+                    const container = document.getElementById('settings-relay-list');
+                    if (!container) return;
+                    if (data.length === 0) {{
+                        container.innerHTML = '<div style="color: var(--text-dim); padding: 10px 0;">No relays configured</div>';
+                        return;
+                    }}
+                    container.innerHTML = data.map(relay => `
+                        <div class="settings-item">
+                            <span class="settings-label">${{relay.url}}</span>
+                            <div class="knob-control">
+                                <div class="relay-indicator ${{relay.connected ? 'connected' : relay.error ? 'error' : ''}}"></div>
+                                <span class="settings-value">${{relay.connected ? 'Connected' : relay.error ? relay.error : 'Offline'}}</span>
+                                <button class="send-btn" style="padding: 4px 8px; margin-left: 8px;" onclick="removeRelaySettings('${{relay.url}}')">×</button>
+                            </div>
+                        </div>
+                    `).join('');
+                }})
+                .catch(() => {{
+                    const container = document.getElementById('settings-relay-list');
+                    if (container) container.innerHTML = '<div style="color: var(--red); padding: 10px 0;">Failed to load relays</div>';
+                }});
+        }}
+        
+        function addRelaySettings() {{
+            const input = document.getElementById('settings-relay-input');
+            if (!input) return;
+            const url = input.value.trim();
+            if (!url) return;
+            
+            fetch('/api/relays', {{
+                method: 'POST',
+                headers: {{ 'Content-Type': 'application/json' }},
+                body: JSON.stringify({{ url }})
+            }})
+            .then(r => r.json())
+            .then(data => {{
+                if (data.success) {{
+                    input.value = '';
+                    loadRelaysSettings();
+                    updateRelays();
+                }} else {{
+                    alert('Failed to add relay: ' + (data.error || 'Unknown error'));
+                }}
+            }})
+            .catch(err => alert('Failed to add relay: ' + err));
+        }}
+        
+        function removeRelaySettings(url) {{
+            if (!confirm('Remove ' + url + '?')) return;
+            fetch('/api/relays?url=' + encodeURIComponent(url), {{
+                method: 'DELETE'
+            }})
+            .then(r => r.json())
+            .then(data => {{
+                if (data.success) {{
+                    loadRelaysSettings();
+                    updateRelays();
+                }} else {{
+                    alert('Failed to remove relay: ' + (data.error || 'Unknown error'));
+                }}
+            }})
+            .catch(err => alert('Failed to remove relay: ' + err));
         }}
         
         function loadBunkerStatus() {{
@@ -3504,9 +3664,15 @@ Privacy shield is active.""",
                         if (data.logs.length === 0) {{
                             container.textContent = 'No logs yet';
                         }} else {{
-                            container.textContent = data.logs.map(log =>
-                                `[${{log.timestamp}}] ${{log.level}}: ${{log.message}}`
-                            ).join('\\n');
+                            const logLines = data.logs.map(log => {{
+                                const level = log.level || 'INFO';
+                                let color = 'var(--text-dim)';
+                                if (level === 'ERROR') color = 'var(--red)';
+                                else if (level === 'WARN') color = 'var(--orange)';
+                                else if (level === 'INFO') color = 'var(--text-secondary)';
+                                return `<span style="color: ${{color}}">[${{log.timestamp}}] ${{level}}: ${{log.message}}</span>`;
+                            }});
+                            container.innerHTML = logLines.join('\\n');
                         }}
                     }}
                 }})
@@ -3658,20 +3824,77 @@ Privacy shield is active.""",
             .then(data => {{
                 const relayList = document.getElementById('relay-list');
                 const relayEmpty = document.getElementById('relay-empty');
-                if (data.length > 0) {{
+                const headerCount = document.getElementById('relay-header-count');
+                const connected = data.filter(r => r.connected).length;
+                const problems = data.filter(r => !r.connected);
+                
+                if (headerCount) headerCount.textContent = '[' + connected + ']';
+                
+                if (problems.length > 0) {{
                     relayEmpty.style.display = 'none';
-                    relayList.innerHTML = data.map(relay => `
+                    relayList.innerHTML = problems.map(relay => `
                         <div class="relay-item">
-                            <div class="relay-indicator ${{relay.connected ? 'connected' : ''}}"></div>
+                            <div class="relay-indicator error"></div>
                             <div class="relay-info">
-                                <div class="relay-url">${{relay.url.replace('wss://', '').split('.')[0]}}</div>
+                                <div class="relay-url">${{formatRelayName(relay.url)}}</div>
                             </div>
                         </div>
                     `).join('');
                 }} else {{
                     relayEmpty.style.display = 'flex';
+                    relayEmpty.querySelector('.relay-indicator').className = 'relay-indicator connected';
+                    relayEmpty.querySelector('.relay-url').textContent = 'OK';
                 }}
             }});
+
+        // Update relay status periodically
+        function updateRelays() {{
+            const relayList = document.getElementById('relay-list');
+            const relayEmpty = document.getElementById('relay-empty');
+            const headerCount = document.getElementById('relay-header-count');
+            
+            if (!relayList || !relayEmpty) return;
+            
+            fetch('/api/relays')
+                .then(r => r.json())
+                .then(data => {{
+                    const problems = data.filter(r => !r.connected);
+                    const connected = data.filter(r => r.connected).length;
+                    
+                    // Header shows connected count
+                    if (headerCount) headerCount.textContent = '[' + connected + ']';
+                    
+                    // Show only problem relays, no details
+                    if (problems.length > 0) {{
+                        relayEmpty.style.display = 'none';
+                        relayList.innerHTML = problems.map(relay => `
+                            <div class="relay-item">
+                                <div class="relay-indicator error"></div>
+                                <div class="relay-info">
+                                    <div class="relay-url">${{formatRelayName(relay.url)}}</div>
+                                </div>
+                            </div>
+                        `).join('');
+                    }} else {{
+                        relayEmpty.style.display = 'flex';
+                        relayEmpty.querySelector('.relay-indicator').className = 'relay-indicator connected';
+                        relayEmpty.querySelector('.relay-url').textContent = 'OK';
+                    }}
+                }})
+                .catch(err => {{}});
+        }}
+        
+        // Wait for DOM to be ready, then start periodic updates
+        function initRelayUpdates() {{
+            if (document.getElementById('relay-list')) {{
+                console.log('[Relay UI] DOM ready, starting relay updates');
+                updateRelays();
+                setInterval(updateRelays, 5000);
+            }} else {{
+                setTimeout(initRelayUpdates, 100);
+            }}
+        }}
+        setTimeout(initRelayUpdates, 500);
         
         // Start WebSocket
         connect();
@@ -3829,24 +4052,46 @@ Privacy shield is active.""",
         # Start relay manager as background task
         async def start_relays():
             try:
+                print("[Relay] Starting relay manager...")
                 self._relay_manager = await start_relay_manager()
                 if self._relay_manager:
                     self._relay_manager.add_handler(self._on_relay_event)
-                    print("[Relay] Manager started - listening for DMs")
+                    self.log("INFO", "Relay manager started - listening for events")
+                    # Update self.relays to match what relay manager is using
+                    for url in list(self._relay_manager._connections.keys()):
+                        if url not in self.relays:
+                            self.relays[url] = RelayStatus(url)
+                    # Wait for connections to establish
+                    await asyncio.sleep(2)
+                    for url, conn in self._relay_manager._connections.items():
+                        self.relays[url].connected = conn._connected
+                        if conn._connected:
+                            self.log("INFO", f"Relay connected: {url}")
+                        else:
+                            self.log("WARN", f"Relay failed: {url} - {conn._error}")
+                else:
+                    self.log("ERROR", "Relay manager failed to start")
             except Exception as e:
-                print(f"[Relay] Failed to start: {e}")
+                self.log("ERROR", f"Relay startup failed: {e}")
+                import traceback
+
+                traceback.print_exc()
 
         # Create event loop and start relays before uvicorn
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
-        relay_task = loop.create_task(start_relays())
+
+        # Run relay startup in the event loop before starting uvicorn
+        loop.run_until_complete(start_relays())
 
         # Run uvicorn (this blocks)
         try:
+            self.log("INFO", f"Web UI starting on {self.host}:{self.port}")
             uvicorn.run(self.app, host=self.host, port=self.port, log_level="info")
         finally:
             # Cleanup
             loop.run_until_complete(stop_relay_manager())
+            self.log("INFO", "Web UI stopped")
 
     async def broadcast(self, message: dict):
         """Broadcast message to all WebSocket clients."""

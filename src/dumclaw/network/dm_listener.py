@@ -142,25 +142,20 @@ class DMListener:
 
                         # Try to decrypt
                         try:
-                            from nostr_sdk import SecretKey, nip04_decrypt
+                            from nostr_sdk import SecretKey, nip44_decrypt
 
-                            # Get our keys
                             config = Config.load()
                             signing_mode = config.get("signing.mode", "bot_keys")
 
                             if signing_mode == "nip46":
-                                # For nip46 mode, we need to use the bunker to decrypt
-                                # This would require calling bunker.nip04_decrypt()
-                                # For now, skip decryption in nip46 mode
                                 print(
                                     f"[DM Listener] DM from allowed sender {sender[:16]}... (nip46 mode - manual decrypt needed)"
                                 )
                             else:
-                                # Bot keys mode - use stored nsec
                                 nsec = config.get("agent.nsec")
                                 if nsec:
                                     sk = SecretKey.from_hex(nsec)
-                                    decrypted = nip04_decrypt(sk, sender, encrypted_content)
+                                    decrypted = nip44_decrypt(sk, sender, encrypted_content)
                                     print(
                                         f"[DM Listener] DM from {sender[:16]}...: {decrypted[:100]}..."
                                     )

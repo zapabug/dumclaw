@@ -85,3 +85,8 @@ CSS to Add
     0%, 100% { opacity: 0.3; }
     50% { opacity: 0.6; }
 }
+
+
+**[Relay UI] DOM ready, starting relay updates
+[Relay UI] Got relay data: [...]
+[Relay Backend] Returning status from relay_manager: {...}**

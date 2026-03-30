@@ -38,12 +38,11 @@ class RelayConnection:
                     self.ws = ws
                     self._connected = True
                     self._error = None
-                    print(f"[Relay] Connected to {relay_url}")
+                    print(f"[Relay] ✓ {relay_url}")
 
                     # Send subscriptions
                     for sub_id, filter_spec in self.subscriptions.items():
                         await ws.send(json.dumps(["REQ", sub_id, filter_spec]))
-                        print(f"[Relay] Subscribed to {sub_id} on {relay_url}")
 
                     # Listen for events
                     async for msg in ws:
@@ -83,6 +82,9 @@ class RelayManager:
 
     async def handle_event(self, event: dict, sub_id: str, relay: str):
         """Handle received event."""
+        kind = event.get("kind")
+        if kind == 4:
+            print(f"[RelayListener] DM received from {event.get('pubkey', '')[:16]}...")
         for handler in self._handlers:
             try:
                 await handler(event, sub_id, relay)
@@ -90,18 +92,18 @@ class RelayManager:
                 print(f"[RelayManager] Handler error: {e}")
 
     def get_relays_for_dm(self) -> list[dict]:
-        """Get relay list for DM subscriptions."""
-        config = Config.load()
-        dumclaw_npub = self._get_dumclaw_hex()
-        if not dumclaw_npub:
-            return []
-
+        """Get relay list for DM and bunker request subscriptions."""
+        dumclaw_hex = self._get_dumclaw_hex()
         return [
             {
-                "kinds": [4],  # Encrypted DMs
-                "#p": [dumclaw_npub],  # Tagged with Dumclaw's pubkey
-                "since": int(time.time()) - 3600,  # Last hour
-            }
+                "kinds": [4],
+                "since": int(time.time()) - 3600,
+            },
+            {
+                "kinds": [24133],
+                "#p": [dumclaw_hex] if dumclaw_hex else [],
+                "since": int(time.time()) - 3600,
+            },
         ]
 
     def _get_dumclaw_hex(self) -> str | None:
@@ -162,9 +164,6 @@ class RelayManager:
 
         # Get DM subscription filters
         dm_filters = self.get_relays_for_dm()
-        if not dm_filters:
-            print("[RelayManager] No Dumclaw npub configured, not starting DM listener")
-            return
 
         print(f"[RelayManager] Starting on {len(all_relays)} relays")
 
@@ -174,6 +173,7 @@ class RelayManager:
             conn = RelayConnection(relay, {sub_id: dm_filters[0]})
             self._connections[relay] = conn
             conn._task = asyncio.create_task(conn.connect(self.handle_event))
+            print(f"[RelayManager] Connecting to {relay}...")
 
     async def stop(self):
         """Stop all connections."""

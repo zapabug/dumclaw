@@ -122,11 +122,15 @@ def main():
         from dumclaw.runtime.agent import DumclawAgent
 
         config = Config.load()
+        print("[LLM] Initializing...")
         llm = OllamaClient()
+        models = llm.list_local_models()
+        print(f"[LLM] {len(models)} models available")
         memory = EncryptedMemoryStore()
         agent = DumclawAgent(config, llm, memory)
-        print(f"Agent {config.data.get('agent', {}).get('name', 'Dumclaw')} started!")
-        print(f"Model: {config.data.get('llm', {}).get('model', 'unknown')}")
+        print(f"[Agent] {config.data.get('agent', {}).get('name', 'Dumclaw')} started!")
+        print(f"[Agent] Model: {config.data.get('llm', {}).get('model', 'unknown')}")
+        print("[Relay] Starting DM listener...")
         print("Run 'dumclaw web' for the web interface")
     elif cmd == "stop":
         print("Agent stopped")

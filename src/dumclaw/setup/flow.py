@@ -109,6 +109,16 @@ class SetupFlow:
         self.state = SetupState(
             secret=secret, client_pubkey=client_pk, relays=relays, status="waiting"
         )
+
+        # Save client keys to file for later use
+        client_keys_file = self.state_dir / "client_keys.json"
+        client_keys = {
+            "client_pubkey": self.keys.public_key().to_hex(),
+            "client_secret": self.keys.secret_key().to_hex(),
+        }
+        with open(client_keys_file, "w") as f:
+            json.dump(client_keys, f)
+
         self._save_state()
 
         return {

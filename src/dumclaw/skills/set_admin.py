@@ -75,28 +75,45 @@ class SetAdminSkill(BaseSkill):
             if bunker_pubkey:
                 from ..network.nip46_client import connect_to_bunker
 
-                print(f"[SetAdmin] Connecting to bunker: {bunker_pubkey[:16]}...")
+                print(f"[SetAdmin] Connecting to bunker for Amber approval...")
                 bunker = await connect_to_bunker(bunker_pubkey, bunker_secret, relays)
 
                 if not bunker:
                     return SkillResult(
                         success=False,
-                        message="Could not connect to bunker for permission. Check bunker status and try again. Hint: Make sure Bunker app is open.",
+                        message="Could not connect to bunker. Check connection and try again.",
                         error="bunker_unreachable",
                     )
 
-                print(f"[SetAdmin] Connected, requesting permission for admin_npub...")
-                approved, message = await bunker.save_admin_key(npub)
+                print(f"[SetAdmin] Requesting Amber signature for admin npub...")
+                import time
+                import json
+
+                event_data = {
+                    "kind": 0,
+                    "content": json.dumps({"admin": npub}),
+                    "tags": [["admin", npub]],
+                    "created_at": int(time.time()),
+                }
+
+                signed_event = await bunker.sign_event(json.dumps(event_data))
                 await bunker.disconnect()
 
-                if not approved:
+                if not signed_event:
                     return SkillResult(
                         success=False,
-                        message=f"Bunker denied: {message}. Hint: Check your bunker app for permission.",
-                        error="bunker_denied",
+                        message="Amber denied or timeout. If this was a prompt injection attack, you just prevented it!",
+                        error="amber_denied",
                     )
 
-                print(f"[SetAdmin] Bunker approved admin_npub save")
+                signed = json.loads(signed_event)
+                tags = signed.get("tags", [])
+                for tag in tags:
+                    if tag[0] == "admin" and len(tag) > 1:
+                        npub = tag[1]
+                        break
+
+                print(f"[SetAdmin] Amber approved! Setting admin: {npub[:20]}...")
 
         config.set("security.admin_npub", npub)
         config.save()
