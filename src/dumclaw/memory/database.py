@@ -66,10 +66,10 @@ class MemoryDatabase:
             conn.row_factory = sqlite3.Row
             cursor = conn.execute(
                 """
-                SELECT id, role, content, timestamp 
-                FROM interactions 
-                WHERE content LIKE ? 
-                ORDER BY timestamp DESC 
+                SELECT id, role, content, timestamp
+                FROM interactions
+                WHERE content LIKE ?
+                ORDER BY timestamp DESC
                 LIMIT ?
                 """,
                 (f"%{query}%", limit)
@@ -81,7 +81,7 @@ class MemoryDatabase:
             conn.row_factory = sqlite3.Row
             cursor = conn.execute(
                 """
-                SELECT fact, extracted_at FROM wisdom 
+                SELECT fact, extracted_at FROM wisdom
                 ORDER BY extracted_at DESC LIMIT ?
                 """,
                 (limit,)
@@ -91,7 +91,7 @@ class MemoryDatabase:
     def get_stats(self) -> dict[str, int]:
         with sqlite3.connect(self.db_path) as conn:
             cursor = conn.execute("""
-                SELECT 
+                SELECT
                     (SELECT COUNT(*) FROM interactions) as interactions,
                     (SELECT COUNT(*) FROM embeddings) as embeddings,
                     (SELECT COUNT(*) FROM wisdom) as wisdom

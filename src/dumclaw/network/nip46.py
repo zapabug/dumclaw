@@ -15,7 +15,7 @@ class Nip46Signer:
 
     async def connect(self, llm_client: OllamaClient) -> str:
         prompt = f"Connect to bunker at {self._bunker_uri} using your keys. Return the connection URI."
-        response = await llm_client.chat([{"role": "user", "content": prompt}])
+        await llm_client.chat([{"role": "user", "content": prompt}])
         return f"{self._bunker_uri}?relay=wss://relay.example.com&pubkey={self._keypair.npub}"
 
     def get_public_key(self) -> str:

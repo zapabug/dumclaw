@@ -20,7 +20,6 @@ try:
         Kind,
         Nip44Version,
         PublicKey,
-        SecretKey,
         Tag,
         nip44_decrypt,
         nip44_encrypt,
@@ -384,9 +383,6 @@ class SetupFlow:
 
                                                             if confirm_response.get("result"):
                                                                 # Got signed event!
-                                                                signed_event = json.loads(
-                                                                    confirm_response["result"]
-                                                                )
                                                                 print(
                                                                     "[QR Setup] ✓ Amber signature received!",
                                                                     flush=True,

@@ -776,7 +776,6 @@ class DumclawWeb:
             qr_data = setup.generate_qr_data()
 
             try:
-                import base64
                 import io
 
                 import qrcode
@@ -864,7 +863,6 @@ class DumclawWeb:
             # Generate and store encryption key
             try:
                 await signer.set_encryption_key()
-                key = await signer.get_encryption_key()
 
                 # Save the connection state
                 signer.save(str(setup.state_dir / "nip46_connection.json"))
@@ -1136,7 +1134,6 @@ Privacy shield is active.""",
         view = getattr(self, "_npub_view", "dumclaw")
         active_npub = self._get_active_npub()
         owner_npub = config.get("security.owner_npub")
-        allowed_npubs = config.get("security.allowed_npubs", [])
 
         return {
             "name": self.agent.config.get("agent.name", "Dumclaw") if self.agent else "Dumclaw",
@@ -1475,7 +1472,7 @@ Privacy shield is active.""",
     <title>DUMCLAW CONTROL CENTER</title>
     <style>
         @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Orbitron:wght@400;500;700&display=swap');
-        
+
         :root {{
             --bg-dark: #0a0a0a;
             --bg-panel: #111111;
@@ -1494,13 +1491,13 @@ Privacy shield is active.""",
             --gold: #b8860b;
             --purple: #6b3fa0;
         }}
-        
+
         * {{
             margin: 0;
             padding: 0;
             box-sizing: border-box;
         }}
-        
+
         body {{
             font-family: 'JetBrains Mono', monospace;
             background: var(--bg-dark);
@@ -1508,7 +1505,7 @@ Privacy shield is active.""",
             min-height: 100vh;
             overflow-x: hidden;
         }}
-        
+
         /* Scanline effect */
         body::before {{
             content: '';
@@ -1527,14 +1524,14 @@ Privacy shield is active.""",
             pointer-events: none;
             z-index: 9999;
         }}
-        
+
         /* Main Container */
         .container {{
             max-width: 1400px;
             margin: 0 auto;
             padding: 20px;
         }}
-        
+
         /* Header */
         .header {{
             text-align: center;
@@ -1543,7 +1540,7 @@ Privacy shield is active.""",
             border: 1px solid var(--border);
             background: linear-gradient(180deg, var(--bg-panel) 0%, var(--bg-dark) 100%);
         }}
-        
+
         .header h1 {{
             font-family: 'Orbitron', sans-serif;
             font-size: 2.5rem;
@@ -1552,40 +1549,40 @@ Privacy shield is active.""",
             text-shadow: 0 0 20px rgba(255,255,255,0.2);
             margin-bottom: 10px;
         }}
-        
+
         .header .subtitle {{
             font-size: 0.7rem;
             color: var(--text-dim);
             letter-spacing: 0.3em;
         }}
-        
+
         /* Ambient Lighting - Tier Colors */
         :root {{
             --ambient-dum: #A8E6A1;
             --ambient-agent: #FFEC3B;
             --ambient-pro: #C97A3A;
         }}
-        
+
         /* Ambient glow around all panels */
         .main-grid .panel {{
             transition: box-shadow 0.5s ease;
         }}
-        
+
         body.tier-dum .main-grid .panel {{
             box-shadow: 0 0 8px rgba(168, 230, 161, 0.3), inset 0 0 8px rgba(168, 230, 161, 0.1);
             border-color: rgba(168, 230, 161, 0.3);
         }}
-        
+
         body.tier-agent .main-grid .panel {{
             box-shadow: 0 0 8px rgba(255, 236, 59, 0.3), inset 0 0 8px rgba(255, 236, 59, 0.1);
             border-color: rgba(255, 236, 59, 0.3);
         }}
-        
+
         body.tier-pro .main-grid .panel {{
             box-shadow: 0 0 8px rgba(201, 122, 58, 0.3), inset 0 0 8px rgba(201, 122, 58, 0.1);
             border-color: rgba(201, 122, 58, 0.3);
         }}
-        
+
         /* Ambient top/bottom bars */
         body::before,
         body::after {{
@@ -1597,37 +1594,37 @@ Privacy shield is active.""",
             z-index: 1000;
             transition: background 0.5s ease;
         }}
-        
+
         body.tier-dum::before {{
             top: 0;
             background: linear-gradient(90deg, transparent, var(--ambient-dum), transparent);
         }}
-        
+
         body.tier-dum::after {{
             bottom: 0;
             background: linear-gradient(90deg, transparent, var(--ambient-dum), transparent);
         }}
-        
+
         body.tier-agent::before {{
             top: 0;
             background: linear-gradient(90deg, transparent, var(--ambient-agent), transparent);
         }}
-        
+
         body.tier-agent::after {{
             bottom: 0;
             background: linear-gradient(90deg, transparent, var(--ambient-agent), transparent);
         }}
-        
+
         body.tier-pro::before {{
             top: 0;
             background: linear-gradient(90deg, transparent, var(--ambient-pro), transparent);
         }}
-        
+
         body.tier-pro::after {{
             bottom: 0;
             background: linear-gradient(90deg, transparent, var(--ambient-pro), transparent);
         }}
-        
+
         /* Tier Slider */
         .tier-slider {{
             grid-area: tier;
@@ -1637,7 +1634,7 @@ Privacy shield is active.""",
             gap: 0;
             padding: 0;
         }}
-        
+
         .tier-option {{
             display: flex;
             align-items: center;
@@ -1649,47 +1646,47 @@ Privacy shield is active.""",
             border-bottom: 1px solid var(--border);
             color: var(--text-dim);
         }}
-        
+
         .tier-option:last-child {{
             border-bottom: none;
         }}
-        
+
         .tier-option:hover {{
             background: var(--bg-panel-light);
         }}
-        
+
         .tier-option.active {{
             background: var(--bg-panel-light);
         }}
-        
+
         .tier-option.active[data-tier="dum"] {{
             color: var(--ambient-dum);
         }}
-        
+
         .tier-option.active[data-tier="agent"] {{
             color: var(--ambient-agent);
         }}
-        
+
         .tier-option.active[data-tier="pro"] {{
             color: var(--ambient-pro);
         }}
-        
+
         .tier-label {{
             font-family: 'Orbitron', sans-serif;
             font-size: 0.8rem;
             letter-spacing: 0.2em;
         }}
-        
+
         .tier-indicator {{
             font-size: 0.6rem;
             opacity: 0;
             transition: opacity 0.2s;
         }}
-        
+
         .tier-option.active .tier-indicator {{
             opacity: 1;
         }}
-        
+
         /* Status Bar */
         .status-bar {{
             display: flex;
@@ -1701,13 +1698,13 @@ Privacy shield is active.""",
             margin-bottom: 20px;
             font-size: 0.8rem;
         }}
-        
+
         .status-item {{
             display: flex;
             align-items: center;
             gap: 8px;
         }}
-        
+
         /* Startup Dot */
         .startup-dot {{
             width: 8px;
@@ -1717,40 +1714,40 @@ Privacy shield is active.""",
             margin-right: 8px;
             vertical-align: middle;
         }}
-        
+
         .startup-dot.listening {{
             background: var(--gold);
             box-shadow: 0 0 10px var(--gold);
             animation: pulse-dot 1.5s ease-in-out infinite;
         }}
-        
+
         .startup-dot.running {{
             background: var(--gold);
             box-shadow: 0 0 10px var(--gold);
             animation: pulse-dot 1s ease-in-out infinite;
         }}
-        
+
         .startup-dot.done {{
             background: var(--green);
             box-shadow: 0 0 10px var(--green-glow);
         }}
-        
+
         .startup-dot.confirmed {{
             background: var(--green);
             box-shadow: 0 0 8px var(--green-glow);
             animation: none;
         }}
-        
+
         .startup-dot.error {{
             background: var(--red);
             box-shadow: 0 0 10px var(--red-glow);
         }}
-        
+
         @keyframes pulse-dot {{
             0%, 100% {{ opacity: 1; transform: scale(1); }}
             50% {{ opacity: 0.6; transform: scale(0.9); }}
         }}
-        
+
         /* Main Grid */
         .main-grid {{
             display: grid;
@@ -1763,14 +1760,14 @@ Privacy shield is active.""",
             gap: 20px;
             margin-bottom: 20px;
         }}
-        
+
         /* Panels */
         .panel {{
             background: var(--bg-panel);
             border: 1px solid var(--border);
             padding: 20px;
         }}
-        
+
         .panel-header {{
             font-family: 'Orbitron', sans-serif;
             font-size: 0.9rem;
@@ -1783,17 +1780,17 @@ Privacy shield is active.""",
             justify-content: space-between;
             align-items: center;
         }}
-        
+
         .panel-header .icon {{
             font-size: 1rem;
         }}
-        
+
         /* System Monitor */
         .system-monitor {{
             grid-area: monitor;
             padding: 15px;
         }}
-        
+
         .monitor-graph {{
             background: var(--bg-dark);
             border: 1px solid var(--border);
@@ -1801,66 +1798,66 @@ Privacy shield is active.""",
             margin-bottom: 12px;
             overflow: hidden;
         }}
-        
+
         .monitor-graph canvas {{
             display: block;
             width: 100%;
             height: auto;
         }}
-        
+
         .monitor-legend {{
             display: flex;
             justify-content: space-between;
             font-size: 0.7rem;
             font-family: 'JetBrains Mono', monospace;
         }}
-        
+
         .legend-item {{
             padding: 4px 8px;
             border-radius: 3px;
             background: var(--bg-panel-light);
         }}
-        
+
         .legend-item.ram {{
             color: var(--green);
         }}
-        
+
         .legend-item.cpu {{
             color: var(--orange);
         }}
-        
+
         .legend-item.vram {{
             color: #9966cc;
         }}
-        
+
         .legend-item.llm {{
             color: var(--text-dim);
         }}
-        
+
         .legend-item.llm.loading {{
             color: var(--gold);
             animation: pulse 1s ease-in-out infinite;
         }}
-        
+
         .legend-item.llm.ready {{
             color: var(--green);
         }}
-        
+
         .legend-item.llm.error {{
             color: var(--red);
         }}
-        
+
         .legend-item.time {{
             color: var(--text-secondary);
         }}
-        
+
         /* Relay Status */
         .relay-content {{
             display: flex;
             flex-direction: column;
             gap: 10px;
         }}
-        
+
         .relay-empty {{
             display: flex;
             align-items: center;
@@ -1868,7 +1865,7 @@ Privacy shield is active.""",
             padding: 10px;
             opacity: 0.5;
         }}
-        
+
         .relay-item {{
             display: flex;
             align-items: center;
@@ -1878,12 +1875,12 @@ Privacy shield is active.""",
             border: 1px solid var(--border);
             border-radius: 4px;
         }}
-        
+
         .relay-info {{
             flex: 1;
             min-width: 0;
         }}
-        
+
         .relay-url {{
             color: var(--text-primary);
             font-size: 0.75rem;
@@ -1891,7 +1888,7 @@ Privacy shield is active.""",
             overflow: hidden;
             text-overflow: ellipsis;
         }}
-        
+
         .relay-indicator {{
             width: 8px;
             height: 8px;
@@ -1899,39 +1896,39 @@ Privacy shield is active.""",
             background: var(--text-dim);
             flex-shrink: 0;
         }}
-        
+
         .relay-indicator.connected {{
             background: var(--green);
             box-shadow: 0 0 8px var(--green-glow);
         }}
-        
+
         .relay-indicator.error {{
             background: var(--red);
             box-shadow: 0 0 8px var(--red-glow);
         }}
-        
+
         /* System Overview */
         .system-overview {{
             grid-column: 1 / -1;
         }}
-        
+
         .overview-content {{
             display: grid;
             grid-template-columns: repeat(4, 1fr);
             gap: 20px;
         }}
-        
+
         .overview-stat {{
             text-align: center;
             padding: 15px;
             background: var(--bg-panel-light);
             border: 1px solid var(--border);
         }}
-        
+
         .npub-toggle:hover {{
             background: var(--bg-panel-hover);
         }}
-        
+
         .npub-label {{
             font-size: 0.65rem;
             color: var(--gold);
@@ -1940,21 +1937,21 @@ Privacy shield is active.""",
             margin-bottom: 2px;
             display: none;
         }}
-        
+
         .overview-stat .value {{
             font-family: 'Orbitron', sans-serif;
             font-size: 1.5rem;
             color: var(--text-primary);
             margin-bottom: 5px;
         }}
-        
+
         .overview-stat .label {{
             font-size: 0.65rem;
             color: var(--text-dim);
             letter-spacing: 0.1em;
             text-transform: uppercase;
         }}
-        
+
         .memory-status {{
             font-size: 0.6rem;
             margin-top: 4px;
@@ -1962,29 +1959,29 @@ Privacy shield is active.""",
             border-radius: 3px;
             display: inline-block;
         }}
-        
+
         .memory-status.encrypted {{
             color: var(--success);
         }}
-        
+
         .memory-status.warning {{
             color: var(--warning);
             animation: blink 2s infinite;
         }}
-        
+
         /* Model Selector */
         .model-selector {{
             position: relative;
             cursor: pointer;
         }}
-        
+
         .model-dropdown {{
             display: flex;
             align-items: center;
             justify-content: center;
             gap: 8px;
         }}
-        
+
         .model-current {{
             font-family: 'JetBrains Mono', monospace;
             font-size: 0.9rem;
@@ -1994,17 +1991,17 @@ Privacy shield is active.""",
             text-overflow: ellipsis;
             white-space: nowrap;
         }}
-        
+
         .model-arrow {{
             font-size: 0.6rem;
             color: var(--text-dim);
             transition: transform 0.2s;
         }}
-        
+
         .model-selector:hover .model-arrow {{
             color: var(--gold);
         }}
-        
+
         .model-list {{
             display: none;
             position: absolute;
@@ -2018,11 +2015,11 @@ Privacy shield is active.""",
             overflow-y: auto;
             z-index: 100;
         }}
-        
+
         .model-list.open {{
             display: block;
         }}
-        
+
         .model-item {{
             padding: 10px 15px;
             font-size: 0.75rem;
@@ -2032,37 +2029,37 @@ Privacy shield is active.""",
             cursor: pointer;
             transition: background 0.2s;
         }}
-        
+
         .model-item:last-child {{
             border-bottom: none;
         }}
-        
+
         .model-item:hover {{
             background: var(--bg-panel-light);
             color: var(--text-primary);
         }}
-        
+
         .model-item.active {{
             color: var(--green);
             background: rgba(45, 90, 39, 0.1);
         }}
-        
+
         .model-item.loading {{
             color: var(--gold);
             font-style: italic;
         }}
-        
+
         /* Cron Jobs */
         .cron-jobs {{
             grid-column: 1 / -1;
         }}
-        
+
         .cron-tabs {{
             display: flex;
             gap: 5px;
             margin-bottom: 15px;
         }}
-        
+
         .cron-tab {{
             padding: 8px 16px;
             background: var(--bg-panel-light);
@@ -2072,18 +2069,18 @@ Privacy shield is active.""",
             cursor: pointer;
             transition: all 0.2s;
         }}
-        
+
         .cron-tab:hover, .cron-tab.active {{
             background: var(--border-glow);
             color: var(--text-primary);
         }}
-        
+
         .cron-list {{
             display: flex;
             flex-direction: column;
             gap: 10px;
         }}
-        
+
         .cron-item {{
             display: flex;
             justify-content: space-between;
@@ -2093,47 +2090,47 @@ Privacy shield is active.""",
             border: 1px solid var(--border);
             font-size: 0.75rem;
         }}
-        
+
         .cron-item-info {{
             display: flex;
             flex-direction: column;
             gap: 4px;
         }}
-        
+
         .cron-item-name {{
             color: var(--text-primary);
             font-weight: 500;
         }}
-        
+
         .cron-item-schedule {{
             color: var(--text-dim);
             font-size: 0.65rem;
         }}
-        
+
         .cron-item-status {{
             display: flex;
             align-items: center;
             gap: 15px;
         }}
-        
+
         .cron-badge {{
             padding: 4px 10px;
             font-size: 0.6rem;
             text-transform: uppercase;
             letter-spacing: 0.1em;
         }}
-        
+
         .cron-badge.idle {{
             background: var(--bg-panel);
             color: var(--text-dim);
             border: 1px solid var(--border);
         }}
-        
+
         .cron-badge.running {{
             background: var(--green);
             color: white;
         }}
-        
+
         .cron-toggle {{
             width: 40px;
             height: 20px;
@@ -2143,12 +2140,12 @@ Privacy shield is active.""",
             cursor: pointer;
             position: relative;
         }}
-        
+
         .cron-toggle.active {{
             background: var(--green);
             border-color: var(--green);
         }}
-        
+
         .cron-toggle::after {{
             content: '';
             position: absolute;
@@ -2160,12 +2157,12 @@ Privacy shield is active.""",
             border-radius: 50%;
             transition: all 0.2s;
         }}
-        
+
         .cron-toggle.active::after {{
             left: 22px;
             background: white;
         }}
-        
+
         /* Mode Toggle */
         .mode-toggle {{
             display: flex;
@@ -2173,18 +2170,18 @@ Privacy shield is active.""",
             gap: 20px;
             margin: 30px 0;
         }}
-        
+
         /* Conversation Panel */
         .conversation.panel {{
             grid-column: 1 / -1;
         }}
-        
+
         .conversation.panel .panel-header {{
             display: flex;
             justify-content: space-between;
             align-items: center;
         }}
-        
+
         .toggle-btn {{
             background: none;
             border: none;
@@ -2193,17 +2190,17 @@ Privacy shield is active.""",
             font-size: 0.8rem;
             padding: 4px 8px;
         }}
-        
+
         .toggle-btn:hover {{
             color: var(--gold);
         }}
-        
+
         .memory-search-inline {{
             display: flex;
             gap: 8px;
             align-items: center;
         }}
-        
+
         .memory-search-inline .memory-search-input {{
             width: 200px;
             padding: 4px 10px;
@@ -2213,7 +2210,7 @@ Privacy shield is active.""",
             font-family: 'JetBrains Mono', monospace;
             font-size: 0.7rem;
         }}
-        
+
         .memory-search-inline .memory-search-btn {{
             padding: 4px 8px;
             background: var(--bg-panel-light);
@@ -2221,12 +2218,12 @@ Privacy shield is active.""",
             color: var(--text-dim);
             cursor: pointer;
         }}
-        
+
         .memory-search-inline .memory-search-btn:hover {{
             border-color: var(--gold);
             color: var(--gold);
         }}
-        
+
         /* Conversation Panel Layout */
         .conversation.panel {{
             display: flex;
@@ -2234,13 +2231,13 @@ Privacy shield is active.""",
             height: 300px;
             padding: 0;
         }}
-        
+
         .conversation.panel .panel-header {{
             padding: 15px 20px;
             border-bottom: 1px solid var(--border);
             flex-shrink: 0;
         }}
-        
+
         .messages {{
             flex: 1;
             overflow-y: auto;
@@ -2249,11 +2246,11 @@ Privacy shield is active.""",
             flex-direction: column;
             gap: 10px;
         }}
-        
+
         .messages.collapsed {{
             display: none;
         }}
-        
+
         .input-area {{
             display: flex;
             gap: 10px;
@@ -2262,7 +2259,7 @@ Privacy shield is active.""",
             background: var(--bg-panel);
             flex-shrink: 0;
         }}
-        
+
         .message-input {{
             flex: 1;
             padding: 10px 15px;
@@ -2272,16 +2269,16 @@ Privacy shield is active.""",
             font-family: 'JetBrains Mono', monospace;
             font-size: 0.85rem;
         }}
-        
+
         .message-input:focus {{
             outline: none;
             border-color: var(--border-glow);
         }}
-        
+
         .message-input::placeholder {{
             color: var(--text-dim);
         }}
-        
+
         .send-btn {{
             padding: 10px 20px;
             background: var(--border-glow);
@@ -2293,11 +2290,11 @@ Privacy shield is active.""",
             cursor: pointer;
             transition: all 0.2s;
         }}
-        
+
         .send-btn:hover {{
             background: var(--text-dim);
         }}
-        
+
         .message {{
             padding: 12px 15px;
             font-size: 0.85rem;
@@ -2305,21 +2302,21 @@ Privacy shield is active.""",
             border-radius: 4px;
             border: 1px solid var(--border);
         }}
-        
+
         .message.user {{
             background: var(--bg-panel);
             border-left: 3px solid var(--green);
             align-self: flex-start;
             max-width: 80%;
         }}
-        
+
         .message.assistant {{
             background: rgba(107, 63, 160, 0.15);
             border-left: 3px solid var(--purple);
             align-self: flex-end;
             max-width: 80%;
         }}
-        
+
         .memory-search-header {{
             padding: 10px 15px;
             background: rgba(0, 255, 0, 0.1);
@@ -2327,30 +2324,30 @@ Privacy shield is active.""",
             font-size: 0.75rem;
             color: var(--success);
         }}
-        
+
         .memory-result {{
             padding: 12px 15px;
             border-bottom: 1px solid var(--border);
             background: rgba(0, 255, 0, 0.05);
         }}
-        
+
         .memory-result-you {{
             color: var(--text-primary);
             font-size: 0.8rem;
             margin-bottom: 5px;
         }}
-        
+
         .memory-result-assistant {{
             color: var(--purple);
             font-size: 0.8rem;
             margin-bottom: 5px;
         }}
-        
+
         .memory-result-time {{
             font-size: 0.65rem;
             color: var(--text-dim);
         }}
-        
+
         .message .role {{
             font-size: 0.65rem;
             color: var(--text-dim);
@@ -2358,7 +2355,7 @@ Privacy shield is active.""",
             letter-spacing: 0.1em;
             margin-bottom: 5px;
         }}
-        
+
         /* Settings Button */
         .settings-btn {{
             position: fixed;
@@ -2376,12 +2373,12 @@ Privacy shield is active.""",
             justify-content: center;
             transition: all 0.2s;
         }}
-        
+
         .settings-btn:hover {{
             background: var(--border-glow);
             color: var(--text-primary);
         }}
-        
+
         /* Settings Modal - Old School Stereo Fixtures */
         .modal-overlay {{
             position: fixed;
@@ -2395,11 +2392,11 @@ Privacy shield is active.""",
             justify-content: center;
             z-index: 1000;
         }}
-        
+
         .modal-overlay.active {{
             display: flex;
         }}
-        
+
         .modal {{
             width: 600px;
             max-height: 80vh;
@@ -2407,7 +2404,7 @@ Privacy shield is active.""",
             border: 2px solid var(--border);
             overflow: hidden;
         }}
-        
+
         .modal-header {{
             padding: 20px;
             background: var(--bg-panel-light);
@@ -2416,14 +2413,14 @@ Privacy shield is active.""",
             justify-content: space-between;
             align-items: center;
         }}
-        
+
         .modal-title {{
             font-family: 'Orbitron', sans-serif;
             font-size: 0.9rem;
             letter-spacing: 0.2em;
             color: var(--text-secondary);
         }}
-        
+
         .modal-close {{
             background: none;
             border: none;
@@ -2431,17 +2428,17 @@ Privacy shield is active.""",
             font-size: 1.5rem;
             cursor: pointer;
         }}
-        
+
         .modal-close:hover {{
             color: var(--text-primary);
         }}
-        
+
         .modal-tabs {{
             display: flex;
             border-bottom: 1px solid var(--border);
             background: var(--bg-dark);
         }}
-        
+
         .modal-tab {{
             flex: 1;
             padding: 12px;
@@ -2454,26 +2451,26 @@ Privacy shield is active.""",
             cursor: pointer;
             transition: all 0.2s;
         }}
-        
+
         .modal-tab:hover, .modal-tab.active {{
             background: var(--bg-panel);
             color: var(--text-primary);
         }}
-        
+
         .modal-tab.active {{
             border-bottom: 2px solid var(--gold);
         }}
-        
+
         .modal-content {{
             padding: 20px;
             max-height: 400px;
             overflow-y: auto;
         }}
-        
+
         .settings-group {{
             margin-bottom: 20px;
         }}
-        
+
         .settings-group-title {{
             font-size: 0.7rem;
             color: var(--text-dim);
@@ -2481,7 +2478,7 @@ Privacy shield is active.""",
             margin-bottom: 10px;
             text-transform: uppercase;
         }}
-        
+
         .settings-item {{
             display: flex;
             justify-content: space-between;
@@ -2489,17 +2486,17 @@ Privacy shield is active.""",
             padding: 10px 0;
             border-bottom: 1px solid var(--border);
         }}
-        
+
         .settings-label {{
             font-size: 0.8rem;
             color: var(--text-secondary);
         }}
-        
+
         .settings-value {{
             font-size: 0.75rem;
             color: var(--text-dim);
         }}
-        
+
         .settings-input {{
             padding: 8px 12px;
             background: var(--bg-dark);
@@ -2509,19 +2506,19 @@ Privacy shield is active.""",
             font-size: 0.75rem;
             width: 200px;
         }}
-        
+
         .settings-input:focus {{
             outline: none;
             border-color: var(--border-glow);
         }}
-        
+
         /* Knob controls like old stereo */
         .knob-control {{
             display: flex;
             align-items: center;
             gap: 15px;
         }}
-        
+
         .knob {{
             width: 40px;
             height: 40px;
@@ -2531,7 +2528,7 @@ Privacy shield is active.""",
             position: relative;
             cursor: pointer;
         }}
-        
+
         .knob::after {{
             content: '';
             position: absolute;
@@ -2542,34 +2539,34 @@ Privacy shield is active.""",
             background: var(--text-dim);
             transform: translate(-50%, -80%);
         }}
-        
+
         .knob-value {{
             font-size: 0.7rem;
             color: var(--text-secondary);
             min-width: 50px;
         }}
-        
+
         /* Setup Modal */
         .setup-step {{
             padding: 20px 0;
         }}
-        
+
         .qr-loading {{
             padding: 60px;
             color: var(--text-dim);
             font-size: 0.8rem;
         }}
-        
+
         .setup-btn:hover {{
             background: var(--border-glow);
             border-color: var(--gold);
         }}
-        
+
         .setup-btn.connected {{
             color: var(--green);
             border-color: var(--green);
         }}
-        
+
         /* Responsive */
         @media (max-width: 900px) {{
             .main-grid {{
@@ -2581,27 +2578,27 @@ Privacy shield is active.""",
                     "conversation conversation"
                     "cron cron";
             }}
-            
+
             .tier-slider {{
                 flex-direction: row;
                 justify-content: center;
                 padding: 10px 0;
             }}
-            
+
             .tier-option {{
                 border-bottom: none;
                 border-right: 1px solid var(--border);
                 padding: 10px 20px;
             }}
-            
+
             .tier-option:last-child {{
                 border-right: none;
             }}
-            
+
             .overview-content {{
                 grid-template-columns: repeat(2, 1fr);
             }}
-            
+
             .header h1 {{
                 font-size: 1.5rem;
                 letter-spacing: 0.2em;
@@ -2616,7 +2613,7 @@ Privacy shield is active.""",
             <h1>DUMCLAW</h1>
             <div class="subtitle">LOCAL AI AGENT PLATFORM v2.0</div>
         </header>
-        
+
         <!-- Status Bar -->
         <div class="status-bar">
             <div class="status-item">
@@ -2630,7 +2627,7 @@ Privacy shield is active.""",
                 <span id="uptime">UP: 0h 0m 0s</span>
             </div>
         </div>
-        
+
         <!-- Main Grid -->
         <div class="main-grid">
             <!-- System Monitor -->
@@ -2649,7 +2646,7 @@ Privacy shield is active.""",
                     <span class="legend-item time" id="sys-time">--:--:--</span>
                 </div>
             </div>
-            
+
             <!-- Relay Status -->
             <div class="panel relay-status" style="grid-area: relay;" id="relay-status-panel">
                 <div class="panel-header">
@@ -2665,7 +2662,7 @@ Privacy shield is active.""",
                     </div>
                 </div>
             </div>
-            
+
             <!-- System Overview -->
             <div class="panel system-overview" style="grid-area: overview;">
                 <div class="panel-header">
@@ -2699,7 +2696,7 @@ Privacy shield is active.""",
                     </div>
                 </div>
             </div>
-            
+
             <!-- Tier Slider -->
             <div class="panel tier-slider" id="tier-slider">
                 <div class="tier-option" data-tier="dum">
@@ -2714,7 +2711,7 @@ Privacy shield is active.""",
                     <span class="tier-indicator">▼</span>
                 </div>
             </div>
-            
+
             <!-- Conversation -->
             <div class="panel conversation" id="conversation-panel" style="grid-area: conversation;">
                 <div class="panel-header">
@@ -2732,7 +2729,7 @@ Privacy shield is active.""",
                     <button class="send-btn" id="send-btn">SEND</button>
                 </div>
             </div>
-            
+
             <!-- Cron Jobs -->
             <div class="panel cron-jobs" style="grid-area: cron;">
                 <div class="panel-header">
@@ -2751,10 +2748,10 @@ Privacy shield is active.""",
             </div>
         </div>
     </div>
-    
+
     <!-- Settings Button -->
     <button class="settings-btn" id="settings-btn">⚙</button>
-    
+
     <!-- Setup Modal (QR Code) -->
     <div class="modal-overlay" id="setup-overlay">
         <div class="modal" style="max-width: 500px;">
@@ -2791,7 +2788,7 @@ Privacy shield is active.""",
             </div>
         </div>
     </div>
-    
+
     <!-- Settings Modal -->
     <div class="modal-overlay" id="modal-overlay">
         <div class="modal">
@@ -2813,7 +2810,7 @@ Privacy shield is active.""",
             </div>
         </div>
     </div>
-    
+
     <script>
         // Helper functions
         function formatRelayName(url) {{
@@ -2822,34 +2819,34 @@ Privacy shield is active.""",
             name = name.replace(/^www\\./, '');
             return name.replace(/\\/$/, '').replace(/\\.$/, '');
         }}
-        
+
         // WebSocket connection
         let ws = null;
         const statusDot = document.getElementById('status-dot');
         const statusText = document.getElementById('status-text');
         const uptimeEl = document.getElementById('uptime');
-        
+
         function connect() {{
             const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
             ws = new WebSocket(`${{protocol}}//${{window.location.host}}/ws`);
-            
+
             ws.onopen = () => {{
                 statusDot.className = 'startup-dot listening';
                 statusText.textContent = 'LISTENING';
                 updateStatus();
             }};
-            
+
             ws.onclose = () => {{
                 statusDot.className = 'startup-dot error';
                 statusText.textContent = 'OFFLINE';
                 setTimeout(connect, 3000);
             }};
-            
+
             ws.onerror = () => {{
                 statusDot.className = 'startup-dot error';
                 statusText.textContent = 'ERROR';
             }};
-            
+
             ws.onmessage = (event) => {{
                 try {{
                     const msg = JSON.parse(event.data);
@@ -2863,21 +2860,21 @@ Privacy shield is active.""",
                 }} catch (e) {{}}
             }};
         }}
-        
+
         function updateStatus() {{
             if (ws && ws.readyState === WebSocket.OPEN) {{
                 ws.send(JSON.stringify({{ action: 'status' }}));
             }}
             setTimeout(updateStatus, 5000);
         }}
-        
+
         function updateUI(data) {{
             document.getElementById('current-tier').textContent = data.tier.toUpperCase();
             document.getElementById('stat-model').textContent = data.model || '--';
             document.getElementById('stat-memory').textContent = data.memory_entries;
             document.getElementById('stat-npub').textContent = data.npub || '--';
             document.getElementById('npub-label').textContent = data.npub_label || 'Dumclaw';
-            
+
             // Show/hide owner label based on whether owner npub is set
             const npubLabel = document.getElementById('npub-label');
             if (data.has_owner) {{
@@ -2886,7 +2883,7 @@ Privacy shield is active.""",
             }} else {{
                 npubLabel.style.display = 'none';
             }}
-            
+
             // Memory encryption status
             const memStatus = document.getElementById('memory-status');
             if (memStatus) {{
@@ -2902,13 +2899,13 @@ Privacy shield is active.""",
                     memStatus.className = 'memory-status warning';
                 }}
             }}
-            
+
             // Update mode buttons
             document.querySelectorAll('.mode-btn').forEach(btn => {{
                 btn.classList.toggle('active', btn.dataset.tier === data.tier);
             }});
         }}
-        
+
         // Npub Toggle
         let npubView = 'dumclaw';
         document.getElementById('npub-container')?.addEventListener('click', async () => {{
@@ -2922,7 +2919,7 @@ Privacy shield is active.""",
                 console.error('Failed to toggle npub:', e);
             }}
         }});
-        
+
         // Model Selector
         function loadModels() {{
             fetch('/api/models')
@@ -2930,14 +2927,14 @@ Privacy shield is active.""",
                 .then(data => {{
                     const list = document.getElementById('model-list');
                     const current = document.getElementById('stat-model');
-                    
+
                     if (data.models && data.models.length > 0) {{
                         list.innerHTML = data.models.map(model => `
                             <div class="model-item ${{model === data.current ? 'active' : ''}}" data-model="${{model}}">
                                 ${{model}}
                             </div>
                         `).join('');
-                        
+
                         // Add click handlers
                         list.querySelectorAll('.model-item').forEach(item => {{
                             item.addEventListener('click', () => switchModel(item.dataset.model));
@@ -2947,7 +2944,7 @@ Privacy shield is active.""",
                     }}
                 }});
         }}
-        
+
         function switchModel(model) {{
             const list = document.getElementById('model-list');
             list.querySelectorAll('.model-item').forEach(item => {{
@@ -2957,7 +2954,7 @@ Privacy shield is active.""",
                     item.textContent = 'Switching...';
                 }}
             }});
-            
+
             fetch('/api/models/switch', {{
                 method: 'POST',
                 headers: {{ 'Content-Type': 'application/json' }},
@@ -2974,19 +2971,19 @@ Privacy shield is active.""",
                 }}
             }});
         }}
-        
+
         // Toggle model dropdown
         document.addEventListener('DOMContentLoaded', () => {{
             const dropdown = document.getElementById('model-dropdown');
             const list = document.getElementById('model-list');
-            
+
             dropdown.addEventListener('click', () => {{
                 list.classList.toggle('open');
                 if (list.classList.contains('open')) {{
                     loadModels();
                 }}
             }});
-            
+
             // Close on outside click
             document.addEventListener('click', (e) => {{
                 if (!e.target.closest('.model-selector')) {{
@@ -2994,7 +2991,7 @@ Privacy shield is active.""",
                 }}
             }});
         }});
-        
+
         function addMessage(role, content) {{
             const conv = document.getElementById('messages');
             const msg = document.createElement('div');
@@ -3006,16 +3003,16 @@ Privacy shield is active.""",
             conv.prepend(msg);
             conv.scrollTop = 0;
         }}
-        
+
         let startupCompleteShown = false;
-        
+
         function updateStartup(items) {{
             // Only process if there are actual items
             if (!items || items.length === 0) return;
-            
+
             // Find the running step (current action)
             const runningItem = items.find(item => item.status === 'running');
-            
+
             if (runningItem) {{
                 statusDot.className = 'startup-dot running';
                 statusText.textContent = runningItem.name;
@@ -3034,11 +3031,11 @@ Privacy shield is active.""",
                 }}
             }}
         }}
-        
+
         // System Monitor
         const graphData = {{ ram: [], cpu: [], vram: [] }};
         const maxDataPoints = 30;
-        
+
         function updateSystemStats() {{
             fetch('/api/system-stats')
                 .then(r => r.json())
@@ -3047,46 +3044,46 @@ Privacy shield is active.""",
                     document.getElementById('ram-pct').textContent = data.ram + '%';
                     document.getElementById('cpu-pct').textContent = data.cpu + '%';
                     document.getElementById('sys-time').textContent = data.time;
-                    
+
                     // Update GPU/VRAM visibility and values
                     const vramLegend = document.getElementById('vram-legend');
                     if (data.has_gpu) {{
                         vramLegend.style.display = 'inline-block';
                         document.getElementById('vram-pct').textContent = data.gpu + '%';
-                        
+
                         // Add to graph
                         graphData.vram.push(data.gpu);
                     }} else {{
                         vramLegend.style.display = 'none';
                     }}
-                    
+
                     // Add to graph data
                     graphData.ram.push(data.ram);
                     graphData.cpu.push(data.cpu);
-                    
+
                     // Keep only last N points
                     if (graphData.ram.length > maxDataPoints) {{
                         graphData.ram.shift();
                         graphData.cpu.shift();
                     }}
-                    
+
                     // Draw graph
                     drawGraph();
                 }});
         }}
-        
+
         function drawGraph() {{
             const canvas = document.getElementById('system-graph');
             if (!canvas) return;
-            
+
             const ctx = canvas.getContext('2d');
             const w = canvas.width;
             const h = canvas.height;
-            
+
             // Clear
             ctx.fillStyle = '#0a0a0a';
             ctx.fillRect(0, 0, w, h);
-            
+
             // Draw grid lines
             ctx.strokeStyle = '#1a1a1a';
             ctx.lineWidth = 1;
@@ -3097,7 +3094,7 @@ Privacy shield is active.""",
                 ctx.lineTo(w, y);
                 ctx.stroke();
             }}
-            
+
             // Draw RAM line (green)
             if (graphData.ram.length > 1) {{
                 ctx.strokeStyle = '#4a8a42';
@@ -3111,7 +3108,7 @@ Privacy shield is active.""",
                 }}
                 ctx.stroke();
             }}
-            
+
             // Draw CPU line (orange)
             if (graphData.cpu.length > 1) {{
                 ctx.strokeStyle = '#cc5500';
@@ -3125,7 +3122,7 @@ Privacy shield is active.""",
                 }}
                 ctx.stroke();
             }}
-            
+
             // Draw VRAM line (purple) - only if GPU detected
             if (graphData.vram.length > 1) {{
                 ctx.strokeStyle = '#9966cc';
@@ -3140,35 +3137,35 @@ Privacy shield is active.""",
                 ctx.stroke();
             }}
         }}
-        
+
         // Event listeners
         document.getElementById('send-btn').addEventListener('click', sendMessage);
         document.getElementById('message-input').addEventListener('keypress', (e) => {{
             if (e.key === 'Enter') sendMessage();
         }});
-        
+
         // Memory search
         document.getElementById('memory-search-btn').addEventListener('click', searchMemories);
         document.getElementById('memory-search-input').addEventListener('keypress', (e) => {{
             if (e.key === 'Enter') searchMemories();
         }});
-        
+
         function searchMemories() {{
             const input = document.getElementById('memory-search-input');
             const query = input.value.trim();
             if (!query) return;
-            
+
             fetch('/api/memory/search?q=' + encodeURIComponent(query))
                 .then(r => r.json())
                 .then(data => {{
                     const messagesDiv = document.getElementById('messages');
-                    
+
                     // Add search header
                     const header = document.createElement('div');
                     header.className = 'memory-search-header';
                     header.textContent = '🔍 Memory Search: "' + query + '" (' + data.results.length + ' results)';
                     messagesDiv.appendChild(header);
-                    
+
                     // Add results
                     data.results.forEach(result => {{
                         const div = document.createElement('div');
@@ -3178,26 +3175,26 @@ Privacy shield is active.""",
                                        '<div class="memory-result-time">' + result.timestamp + '</div>';
                         messagesDiv.appendChild(div);
                     }});
-                    
+
                     // Scroll to bottom
                     messagesDiv.scrollTop = messagesDiv.scrollHeight;
                 }});
         }}
-        
+
         function escapeHtml(text) {{
             const div = document.createElement('div');
             div.textContent = text;
             return div.innerHTML;
         }}
-        
+
         function sendMessage() {{
             const input = document.getElementById('message-input');
             const msg = input.value.trim();
             if (!msg) return;
-            
+
             addMessage('user', msg);
             input.value = '';
-            
+
             if (ws && ws.readyState === WebSocket.OPEN) {{
                 ws.send(JSON.stringify({{ action: 'message', content: msg }}));
             }} else {{
@@ -3214,22 +3211,22 @@ Privacy shield is active.""",
                 }});
             }}
         }}
-        
+
         // Tier slider
         document.querySelectorAll('.tier-option').forEach(option => {{
             option.addEventListener('click', () => {{
                 const tier = option.dataset.tier;
-                
+
                 // Update active state
                 document.querySelectorAll('.tier-option').forEach(o => o.classList.remove('active'));
                 option.classList.add('active');
-                
+
                 // Update ambient lighting
                 document.body.className = 'tier-' + tier;
-                
+
                 // Update status bar
                 document.getElementById('current-tier').textContent = tier.toUpperCase();
-                
+
                 // Send to backend and refresh models
                 fetch('/api/tier', {{
                     method: 'POST',
@@ -3249,7 +3246,7 @@ Privacy shield is active.""",
                 }});
             }});
         }});
-        
+
         // Initialize tier from backend
         fetch('/api/status')
             .then(r => r.json())
@@ -3260,7 +3257,7 @@ Privacy shield is active.""",
                     o.classList.toggle('active', o.dataset.tier === tier);
                 }});
             }});
-        
+
         // Settings modal
         const modal = document.getElementById('modal-overlay');
         document.getElementById('settings-btn').addEventListener('click', () => {{
@@ -3273,7 +3270,7 @@ Privacy shield is active.""",
         modal.addEventListener('click', (e) => {{
             if (e.target === modal) modal.classList.remove('active');
         }});
-        
+
         document.querySelectorAll('.modal-tab').forEach(tab => {{
             tab.addEventListener('click', () => {{
                 document.querySelectorAll('.modal-tab').forEach(t => t.classList.remove('active'));
@@ -3281,7 +3278,7 @@ Privacy shield is active.""",
                 loadSettingsTab(tab.dataset.tab);
             }});
         }});
-        
+
         function loadSettingsTab(tab) {{
             const content = document.getElementById('modal-content');
             const tabs = {{
@@ -3442,7 +3439,7 @@ Privacy shield is active.""",
                 `
             }};
             content.innerHTML = tabs[tab] || '<p>No content</p>';
-            
+
             // Load security data when security tab is opened
             if (tab === 'security') {{
                 loadSecurityData();
@@ -3475,7 +3472,7 @@ Privacy shield is active.""",
                 loadRelaysSettings();
             }}
         }}
-        
+
         function loadRelaysSettings() {{
             fetch('/api/relays')
                 .then(r => r.json())
@@ -3502,13 +3499,13 @@ Privacy shield is active.""",
                     if (container) container.innerHTML = '<div style="color: var(--red); padding: 10px 0;">Failed to load relays</div>';
                 }});
         }}
-        
+
         function addRelaySettings() {{
             const input = document.getElementById('settings-relay-input');
             if (!input) return;
             const url = input.value.trim();
             if (!url) return;
-            
+
             fetch('/api/relays', {{
                 method: 'POST',
                 headers: {{ 'Content-Type': 'application/json' }},
@@ -3526,7 +3523,7 @@ Privacy shield is active.""",
             }})
             .catch(err => alert('Failed to add relay: ' + err));
         }}
-        
+
         function removeRelaySettings(url) {{
             if (!confirm('Remove ' + url + '?')) return;
             fetch('/api/relays?url=' + encodeURIComponent(url), {{
@@ -3543,7 +3540,7 @@ Privacy shield is active.""",
             }})
             .catch(err => alert('Failed to remove relay: ' + err));
         }}
-        
+
         function loadBunkerStatus() {{
             fetch('/api/setup/status')
                 .then(r => r.json())
@@ -3567,7 +3564,7 @@ Privacy shield is active.""",
                     }}
                 }});
         }}
-        
+
         // Cloud tab functions
         function loadCloudSettings() {{
             fetch('/api/cloud/settings')
@@ -3576,15 +3573,15 @@ Privacy shield is active.""",
                     document.getElementById('cloud-provider').value = data.provider || 'routstr';
                     document.getElementById('cloud-endpoint').value = data.endpoint || '';
                     document.getElementById('cloud-api-key').value = '';
-                    
+
                     const enabledToggle = document.getElementById('cloud-enabled-toggle');
                     enabledToggle.classList.toggle('active', data.enabled);
-                    
+
                     const ollamaToggle = document.getElementById('cloud-ollama-toggle');
                     ollamaToggle.classList.toggle('active', data.show_ollama_cloud);
                 }});
         }}
-        
+
         // Filters tab functions
         function loadFiltersSettings() {{
             fetch('/api/filters/settings')
@@ -3595,7 +3592,7 @@ Privacy shield is active.""",
                     document.getElementById('filter-kind-1059').checked = data.kind_1059 !== false;
                 }});
         }}
-        
+
         function saveFiltersSettings() {{
             const data = {{
                 kind_1: document.getElementById('filter-kind-1').checked,
@@ -3610,7 +3607,7 @@ Privacy shield is active.""",
                 if (d.success) console.log('Filters saved');
             }});
         }}
-        
+
         // Privacy tab functions
         function loadPrivacySettings() {{
             fetch('/api/privacy/settings')
@@ -3620,7 +3617,7 @@ Privacy shield is active.""",
                     document.getElementById('privacy-escalation-toggle').classList.toggle('active', data.cloud_escalation);
                 }});
         }}
-        
+
         function savePrivacySettings() {{
             const data = {{
                 shield_enabled: document.getElementById('privacy-shield-toggle').classList.contains('active'),
@@ -3634,7 +3631,7 @@ Privacy shield is active.""",
                 if (d.success) console.log('Privacy settings saved');
             }});
         }}
-        
+
         // Skills tab functions
         function loadSkills() {{
             fetch('/api/skills/list')
@@ -3654,7 +3651,7 @@ Privacy shield is active.""",
                     }}
                 }});
         }}
-        
+
         // Logs tab functions
         function loadLogs() {{
             fetch('/api/logs')
@@ -3684,7 +3681,7 @@ Privacy shield is active.""",
                     }}
                 }});
         }}
-        
+
         // Cloud toggle handlers
         document.addEventListener('click', (e) => {{
             if (e.target.id === 'cloud-enabled-toggle' || e.target.closest('#cloud-enabled-toggle')) {{
@@ -3702,7 +3699,7 @@ Privacy shield is active.""",
                 saveCloudSettings();
             }}
         }});
-        
+
         function testCloudConnection() {{
             fetch('/api/cloud/test')
                 .then(r => r.json())
@@ -3714,14 +3711,14 @@ Privacy shield is active.""",
                     }}
                 }});
         }}
-        
+
         function saveCloudSettings() {{
             const provider = document.getElementById('cloud-provider').value;
             const endpoint = document.getElementById('cloud-endpoint').value;
             const apiKey = document.getElementById('cloud-api-key').value;
             const enabled = document.getElementById('cloud-enabled-toggle').classList.contains('active');
             const showOllamaCloud = document.getElementById('cloud-ollama-toggle').classList.contains('active');
-            
+
             fetch('/api/cloud/settings', {{
                 method: 'POST',
                 headers: {{ 'Content-Type': 'application/json' }},
@@ -3742,7 +3739,7 @@ Privacy shield is active.""",
                 }}
             }});
         }}
-        
+
         // Security tab functions
         function loadSecurityData() {{
             fetch('/api/npubs')
@@ -3753,7 +3750,7 @@ Privacy shield is active.""",
                     if (dumclawEl && data.dumclaw_npub) {{
                         dumclawEl.textContent = data.dumclaw_npub.slice(0, 16) + '...';
                     }}
-                    
+
                     // Update owner npub
                     const ownerEl = document.getElementById('settings-owner-npub');
                     if (ownerEl) {{
@@ -3764,7 +3761,7 @@ Privacy shield is active.""",
                             ownerEl.style.color = 'var(--text-dim)';
                         }}
                     }}
-                    
+
                     // Render allowed npubs list
                     const listEl = document.getElementById('allowed-npubs-list');
                     if (listEl && data.allowed_npubs && data.allowed_npubs.length > 0) {{
@@ -3777,12 +3774,12 @@ Privacy shield is active.""",
                     }}
                 }});
         }}
-        
+
         function removeNpub(npub) {{
             // TODO: Implement remove npub API
             console.log('Remove npub:', npub);
         }}
-        
+
         // Add npub button handler
         document.addEventListener('click', (e) => {{
             if (e.target.id === 'add-npub-btn' || e.target.closest('#add-npub-btn')) {{
@@ -3793,7 +3790,7 @@ Privacy shield is active.""",
                 }}
             }}
         }});
-        
+
         // Cron jobs rendering
         function renderCronJobs(jobs) {{
             const list = document.getElementById('cron-list');
@@ -3810,16 +3807,16 @@ Privacy shield is active.""",
                 </div>
             `).join('');
         }}
-        
+
         // Load initial data
         fetch('/api/startup')
             .then(r => r.json())
             .then(data => updateStartup(data.items));
-        
+
         fetch('/api/cron-jobs')
             .then(r => r.json())
             .then(data => renderCronJobs(data));
-        
+
         fetch('/api/relays')
             .then(r => r.json())
             .then(data => {{
@@ -3828,9 +3825,9 @@ Privacy shield is active.""",
                 const headerCount = document.getElementById('relay-header-count');
                 const connected = data.filter(r => r.connected).length;
                 const problems = data.filter(r => !r.connected);
-                
+
                 if (headerCount) headerCount.textContent = '[' + connected + ']';
-                
+
                 if (problems.length > 0) {{
                     relayEmpty.style.display = 'none';
                     relayList.innerHTML = problems.map(relay => `
@@ -3853,18 +3850,18 @@ Privacy shield is active.""",
             const relayList = document.getElementById('relay-list');
             const relayEmpty = document.getElementById('relay-empty');
             const headerCount = document.getElementById('relay-header-count');
-            
+
             if (!relayList || !relayEmpty) return;
-            
+
             fetch('/api/relays')
                 .then(r => r.json())
                 .then(data => {{
                     const problems = data.filter(r => !r.connected);
                     const connected = data.filter(r => r.connected).length;
-                    
+
                     // Header shows connected count
                     if (headerCount) headerCount.textContent = '[' + connected + ']';
-                    
+
                     // Show only problem relays, no details
                     if (problems.length > 0) {{
                         relayEmpty.style.display = 'none';
@@ -3884,7 +3881,7 @@ Privacy shield is active.""",
                 }})
                 .catch(err => {{}});
         }}
-        
+
         // Wait for DOM to be ready, then start periodic updates
         function initRelayUpdates() {{
             if (document.getElementById('relay-list')) {{
@@ -3896,79 +3893,79 @@ Privacy shield is active.""",
             }}
         }}
         setTimeout(initRelayUpdates, 500);
-        
+
         // Start WebSocket
         connect();
-        
+
         // Setup Flow
         const setupOverlay = document.getElementById('setup-overlay');
         const setupContent = document.getElementById('setup-content');
         const setupCloseBtn = document.getElementById('setup-close');
         let setupBunkerBtn = null;
-        
+
         function hideSetupModal() {{
             setupOverlay.classList.remove('active');
         }}
-        
+
         function openSetupModal() {{
             setupBunkerBtn = document.getElementById('setup-bunker-btn');
             setupOverlay.classList.add('active');
             startSetup();
         }}
-        
+
         setupCloseBtn.addEventListener('click', hideSetupModal);
         setupOverlay.addEventListener('click', (e) => {{
             if (e.target === setupOverlay) hideSetupModal();
         }});
-        
+
         async function startSetup() {{
             // Step 1: Get QR code
             document.getElementById('setup-step-1').style.display = 'block';
             document.getElementById('setup-step-2').style.display = 'none';
             document.getElementById('setup-step-3').style.display = 'none';
-            
+
             try {{
                 // Fetch QR code as image
                 const qrContainer = document.getElementById('qr-container');
                 qrContainer.innerHTML = '<img id="setup-qr-image" style="max-width: 300px; border: 10px solid white;" />';
-                
+
                 const img = document.getElementById('setup-qr-image');
                 img.src = '/api/setup/qr.png?' + Date.now();
-                
+
                 img.onload = () => {{
                     // QR loaded successfully, start waiting
                     waitForBunker();
                 }};
-                
+
                 img.onerror = () => {{
                     qrContainer.innerHTML = '<div style="color: var(--red); padding: 20px;">Failed to load QR code. Make sure qrcode[pil] is installed.</div>';
                 }};
-                
+
             }} catch (e) {{
-                document.getElementById('qr-container').innerHTML = 
+                document.getElementById('qr-container').innerHTML =
                     '<div style="color: var(--red);">Failed to generate QR: ' + e.message + '</div>';
             }}
         }}
-        
+
         async function waitForBunker() {{
             document.getElementById('setup-step-1').style.display = 'none';
             document.getElementById('setup-step-2').style.display = 'block';
-            
-            const statusIcon = document.querySelector('.setup-step-2 .status-icon') || 
+
+            const statusIcon = document.querySelector('.setup-step-2 .status-icon') ||
                 document.getElementById('setup-step-2').querySelector('.status-icon');
-            
+
             let attempts = 0;
             const maxAttempts = 30;
-            
+
             while (attempts < maxAttempts) {{
                 try {{
                     const response = await fetch('/api/setup/wait', {{ method: 'POST' }});
                     const data = await response.json();
-                    
+
                     if (data.success) {{
                         document.getElementById('setup-step-2').style.display = 'none';
                         document.getElementById('setup-step-3').style.display = 'block';
-                        
+
                         // Complete setup
                         await completeBunkerSetup();
                         return;
@@ -3976,30 +3973,30 @@ Privacy shield is active.""",
                 }} catch (e) {{
                     console.error('Wait error:', e);
                 }}
-                
+
                 attempts++;
                 await new Promise(r => setTimeout(r, 2000));
             }}
-            
+
             // Timeout
-            document.getElementById('setup-step-2').querySelector('.setup-status').innerHTML = 
+            document.getElementById('setup-step-2').querySelector('.setup-status').innerHTML =
                 '<div class="status-icon" style="font-size: 3rem; margin-bottom: 20px;">⏰</div>' +
                 '<p style="color: var(--red); margin-bottom: 10px;">Timeout</p>' +
                 '<p style="color: var(--text-dim); font-size: 0.8rem;">Please try again.</p>';
         }}
-        
+
         async function completeBunkerSetup() {{
             try {{
                 const response = await fetch('/api/setup/complete', {{ method: 'POST' }});
                 const data = await response.json();
-                
+
                 if (data.success) {{
                     setupBunkerBtn.textContent = 'Bunker Connected';
                     setupBunkerBtn.classList.add('connected');
-                    
+
                     // Update memory status in UI
                     updateStatus();
-                    
+
                     // Close modal after delay
                     setTimeout(hideSetupModal, 2000);
                 }}
@@ -4007,26 +4004,26 @@ Privacy shield is active.""",
                 console.error('Complete error:', e);
             }}
         }}
-        
+
         // Check existing setup status on load
         async function checkSetupStatus() {{
             try {{
                 const response = await fetch('/api/setup/status');
                 const data = await response.json();
-                
+
                 if (data.status === 'connected') {{
                     setupBunkerBtn.textContent = 'Bunker Connected';
                     setupBunkerBtn.classList.add('connected');
                 }}
             }} catch (e) {{}}
         }}
-        
+
         checkSetupStatus();
-        
+
         // Start System Monitor
         updateSystemStats();
         setInterval(updateSystemStats, 2000);
-        
+
         // Uptime counter
         let startTime = Date.now();
         setInterval(() => {{

@@ -113,7 +113,7 @@ def check_amd_smi() -> float:
             data = json.loads(result.stdout)
             # Parse AMD output format
             for device in data.get("card", []):
-                for key, value in device.items():
+                for key, _value in device.items():
                     if "VRAM" in key and "Used" not in key:
                         # Try to extract GB value
                         pass
@@ -170,7 +170,7 @@ def detect_available_providers() -> list[Provider]:
 def recommend_models(system: SystemInfo) -> list[ModelRecommendation]:
     """
     Recommend models based on system resources.
-    
+
     Returns models appropriate for the system's RAM/VRAM.
     """
     recommendations = []

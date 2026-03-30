@@ -33,7 +33,7 @@ def main():
     subparsers.add_parser("stop", help="Stop Dumclaw agent")
 
     # status command
-    status_parser = subparsers.add_parser("status", help="Show agent status")
+    subparsers.add_parser("status", help="Show agent status")
 
     # config command
     config_parser = subparsers.add_parser("config", help="Manage configuration")
@@ -118,16 +118,12 @@ def main():
     elif cmd == "start":
         from dumclaw.config import Config
         from dumclaw.llm.ollama import OllamaClient
-        from dumclaw.memory.encrypted_store import EncryptedMemoryStore
-        from dumclaw.runtime.agent import DumclawAgent
 
         config = Config.load()
         print("[LLM] Initializing...")
         llm = OllamaClient()
         models = llm.list_local_models()
         print(f"[LLM] {len(models)} models available")
-        memory = EncryptedMemoryStore()
-        agent = DumclawAgent(config, llm, memory)
         print(f"[Agent] {config.data.get('agent', {}).get('name', 'Dumclaw')} started!")
         print(f"[Agent] Model: {config.data.get('llm', {}).get('model', 'unknown')}")
         print("[Relay] Starting DM listener...")
@@ -301,7 +297,7 @@ def main():
                 signer._connected = True
                 signer.relays = setup.state.relays
 
-                key = asyncio.run(signer.set_encryption_key())
+                asyncio.run(signer.set_encryption_key())
 
                 signer.save(str(setup.state_dir / "nip46_connection.json"))
 
@@ -399,7 +395,7 @@ def print_banner():
     ██╔═══╝ ██║   ██║██║   ██║██║╚██╔╝██║      ██╔╝██║╚██╔╝██║
     ██║     ╚██████╔╝╚██████╔╝██║ ╚═╝ ██║      ██║ ██║ ╚═╝ ██║
     ╚═╝      ╚═════╝  ╚═════╝ ╚═╝     ╚═╝      ╚═╝ ╚═╝     ╚═╝
-    
+
     v{VERSION} - Local AI Platform
     """)
 
