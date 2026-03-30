@@ -71,11 +71,137 @@ class DumclawWeb:
         self._startup_complete = False
         self.logs: list[dict] = []
         self._max_logs = 100
+        self._relay_manager = None
 
         self._setup_routes()
         self._setup_default_relays()
         self._setup_default_cron_jobs()
         self._init_startup_sequence()
+
+    def _get_dumclaw_hex(self) -> str | None:
+        """Get Dumclaw's pubkey in hex format."""
+        config = Config.load()
+
+        # Try agent.npub first
+        npub = config.get("agent.npub")
+        if not npub:
+            # Try signing.user_pubkey for nip46 mode
+            npub = config.get("signing.user_pubkey")
+
+        if not npub:
+            return None
+
+        # Convert to hex if npub format
+        if npub.startswith("npub1"):
+            try:
+                from nostr_sdk import PublicKey
+
+                return PublicKey.from_bech32(npub).to_hex()
+            except Exception:
+                return None
+
+        return npub
+
+    async def _on_relay_event(self, event: dict, sub_id: str, relay: str):
+        """Handle event from relay - check for authorized DMs."""
+        try:
+            # Only process kind 4 (DM) events
+            if event.get("kind") != 4:
+                return
+
+            sender = event.get("pubkey", "")
+            encrypted_content = event.get("content", "")
+
+            # IGNORE our own DMs - prevents LLM loops
+            dumclaw_hex = self._get_dumclaw_hex()
+            if dumclaw_hex and sender.lower() == dumclaw_hex.lower():
+                return
+
+            # Check if sender is authorized
+            if not self._is_sender_allowed(sender):
+                return
+
+            # Decrypt DM
+            try:
+                from nostr_sdk import nip04_decrypt, SecretKey
+
+                config = Config.load()
+                signing_mode = config.get("signing.mode", "bot_keys")
+
+                if signing_mode == "nip46":
+                    # For nip46 mode, we need bunker to decrypt
+                    print(f"[DM] From {sender[:16]}... (nip46 - needs bunker decrypt)")
+                    # TODO: Call bunker to decrypt
+                else:
+                    # Bot keys mode
+                    nsec = config.get("agent.nsec")
+                    if nsec:
+                        sk = SecretKey.from_hex(nsec)
+                        decrypted = nip04_decrypt(sk, sender, encrypted_content)
+                        print(f"[DM] From {sender[:16]}...: {decrypted[:100]}...")
+                        # TODO: Route to LLM
+                        # For now, add to conversation
+                        await self._process_dm_message(sender, decrypted)
+
+            except Exception as e:
+                print(f"[DM] Decrypt error: {e}")
+
+        except Exception as e:
+            print(f"[DM] Handler error: {e}")
+
+    def _is_sender_allowed(self, sender_hex: str) -> bool:
+        """Check if sender is allowed to DM Dumclaw."""
+        config = Config.load()
+
+        # Normalize sender to lowercase
+        sender_lower = sender_hex.lower()
+
+        # Check admin_npub
+        admin_npub = config.get("security.admin_npub")
+        if admin_npub:
+            if admin_npub.startswith("npub1"):
+                try:
+                    from nostr_sdk import PublicKey
+
+                    admin_hex = PublicKey.from_bech32(admin_npub).to_hex()
+                    if admin_hex.lower() == sender_lower:
+                        return True
+                except Exception:
+                    pass
+            elif admin_npub.lower() == sender_lower:
+                return True
+
+        # Check allowed_npubs
+        allowed_npubs = config.get("security.allowed_npubs", [])
+        for npub in allowed_npubs:
+            if npub.startswith("npub1"):
+                try:
+                    from nostr_sdk import PublicKey
+
+                    hex_pk = PublicKey.from_bech32(npub).to_hex()
+                    if hex_pk.lower() == sender_lower:
+                        return True
+                except Exception:
+                    pass
+            elif npub.lower() == sender_lower:
+                return True
+
+        return False
+
+    async def _process_dm_message(self, sender: str, message: str):
+        """Process DM message through LLM."""
+        print(f"[DM] Processing message from {sender[:16]}...: {message[:50]}...")
+        # Add to conversation as user message
+        self.conversation.append(
+            {
+                "role": "user",
+                "content": f"[DM from {sender[:16]}...]: {message}",
+                "timestamp": time.time(),
+            }
+        )
+        # Broadcast update
+        await self.broadcast({"action": "conversation_update", "messages": self.conversation[-5:]})
+        # TODO: Route to LLM and get response
 
     def _init_startup_sequence(self):
         """Initialize empty startup sequence (space launch only)."""
@@ -163,11 +289,45 @@ class DumclawWeb:
         from dumclaw.config import Config
 
         config = Config.load()
-        relays = config.get("network.relays") or config.get("network.relay")
+        relays = set()
+
+        # Priority 1: signing.relays (from QR setup)
+        signing_relays = config.get("signing.relays")
+        if signing_relays:
+            import json
+
+            if isinstance(signing_relays, str):
+                try:
+                    signing_relays = json.loads(signing_relays)
+                except json.JSONDecodeError:
+                    signing_relays = None
+            if isinstance(signing_relays, list):
+                for r in signing_relays:
+                    if isinstance(r, str):
+                        relays.add(r.rstrip("/"))
+
+        # Priority 2: network.relays
         if not relays:
-            relays = ["wss://relay.snort.social"]
-        if isinstance(relays, str):
-            relays = [relays]
+            network_relays = config.get("network.relays") or config.get("network.relay")
+            if network_relays:
+                if isinstance(network_relays, str):
+                    network_relays = [network_relays]
+                for url in network_relays:
+                    relays.add(url.rstrip("/") if isinstance(url, str) else url)
+
+        # Priority 3: signing.nip46_relays
+        if not relays:
+            nip46_relays = config.get("signing.nip46_relays")
+            if nip46_relays:
+                if isinstance(nip46_relays, str):
+                    nip46_relays = [nip46_relays]
+                for url in nip46_relays:
+                    relays.add(url.rstrip("/") if isinstance(url, str) else url)
+
+        # Fallback to defaults
+        if not relays:
+            relays.update(["wss://relay.snort.social", "wss://relay.primal.net", "wss://nip17.com"])
+
         for url in relays:
             self.relays[url] = RelayStatus(url)
 
@@ -311,22 +471,18 @@ class DumclawWeb:
                 store = EncryptedMemoryStore()
                 embedder = get_embedder()
 
-                loop = asyncio.new_event_loop()
-                try:
-                    results = await store.search_memories(q, embedder=embedder, limit=5)
-                    memories = []
-                    for memory, score in results:
-                        memories.append(
-                            {
-                                "user": memory.get("user", ""),
-                                "assistant": memory.get("assistant", ""),
-                                "timestamp": memory.get("timestamp", ""),
-                                "score": round(score, 2),
-                            }
-                        )
-                    return JSONResponse({"results": memories, "query": q})
-                finally:
-                    loop.close()
+                results = await store.search_memories(q, embedder=embedder, limit=5)
+                memories = []
+                for memory, score in results:
+                    memories.append(
+                        {
+                            "user": memory.get("user", ""),
+                            "assistant": memory.get("assistant", ""),
+                            "timestamp": memory.get("timestamp", ""),
+                            "score": round(score, 2),
+                        }
+                    )
+                return JSONResponse({"results": memories, "query": q})
             except Exception as e:
                 return JSONResponse({"results": [], "query": q, "error": str(e)})
 
@@ -728,7 +884,7 @@ class DumclawWeb:
         try:
             from dumclaw.network.nip46_client import connect_to_bunker
 
-            relays = config.get("signing.nip46_relays")
+            relays = config.get("signing.relays")
             bunker = await connect_to_bunker(
                 bunker_pubkey,
                 config.get("signing.bunker_secret"),
@@ -860,7 +1016,7 @@ class DumclawWeb:
 
     def _get_system_prompt(self) -> str:
         """Get system prompt based on tier."""
-        from dumclaw.skills import initialize_skills, get_tools_definition
+        from dumclaw.skills import get_tools_definition, initialize_skills
 
         initialize_skills()
         tools = get_tools_definition()
@@ -1114,7 +1270,7 @@ Privacy shield is active.""",
             return hex_pk
 
         try:
-            from nostr_sdk import PublicKey, nip19_encode
+            from nostr_sdk import PublicKey
 
             pk = PublicKey.parse(hex_pk)
             return pk.to_bech32()
@@ -1178,14 +1334,30 @@ Privacy shield is active.""",
 
     def _get_relays_json(self) -> list[dict]:
         """Get relays status as JSON."""
+        # Get status from relay manager if available
+        if self._relay_manager:
+            try:
+                relay_status = self._relay_manager.get_status()
+                return [
+                    {
+                        "url": url,
+                        "connected": conn_status.get("connected", False),
+                        "error": conn_status.get("error"),
+                    }
+                    for url, conn_status in relay_status.items()
+                ]
+            except Exception:
+                pass
+
+        # Fallback to configured relays
         return [
             {
                 "url": url,
-                "connected": status.connected,
-                "latency_ms": status.latency_ms,
-                "last_check": status.last_check.isoformat() if status.last_check else None,
+                "connected": False,
+                "latency_ms": None,
+                "last_check": None,
             }
-            for url, status in self.relays.items()
+            for url in self.relays.keys()
         ]
 
     def _get_cron_jobs_json(self) -> list[dict]:
@@ -3650,7 +3822,31 @@ Privacy shield is active.""",
 
     def run(self):
         """Run the web server."""
-        uvicorn.run(self.app, host=self.host, port=self.port, log_level="info")
+        import asyncio
+
+        from dumclaw.network.relay_manager import start_relay_manager, stop_relay_manager
+
+        # Start relay manager as background task
+        async def start_relays():
+            try:
+                self._relay_manager = await start_relay_manager()
+                if self._relay_manager:
+                    self._relay_manager.add_handler(self._on_relay_event)
+                    print("[Relay] Manager started - listening for DMs")
+            except Exception as e:
+                print(f"[Relay] Failed to start: {e}")
+
+        # Create event loop and start relays before uvicorn
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        relay_task = loop.create_task(start_relays())
+
+        # Run uvicorn (this blocks)
+        try:
+            uvicorn.run(self.app, host=self.host, port=self.port, log_level="info")
+        finally:
+            # Cleanup
+            loop.run_until_complete(stop_relay_manager())
 
     async def broadcast(self, message: dict):
         """Broadcast message to all WebSocket clients."""

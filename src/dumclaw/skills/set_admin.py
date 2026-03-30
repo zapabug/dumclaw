@@ -70,7 +70,7 @@ class SetAdminSkill(BaseSkill):
         if signing_mode == "nip46":
             bunker_pubkey = config.get("signing.bunker_pubkey")
             bunker_secret = config.get("signing.bunker_secret")
-            relays = config.get("signing.nip46_relays")
+            relays = config.get("signing.relays")
 
             if bunker_pubkey:
                 from ..network.nip46_client import connect_to_bunker

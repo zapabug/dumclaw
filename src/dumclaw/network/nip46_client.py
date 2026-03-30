@@ -19,6 +19,7 @@ from nostr_sdk import (
     Kind,
     Nip44Version,
     PublicKey,
+    Tag,
     nip44_decrypt,
     nip44_encrypt,
 )
@@ -117,8 +118,7 @@ class Nip46Client:
             try:
                 relay_url = relay.rstrip("/")
                 async with websockets.connect(relay_url, ping_interval=None, open_timeout=5) as ws:
-                    # Subscribe FIRST - listen for events pushed to us
-                    since_time = int(time.time()) - 60  # Look back 60 seconds
+                    since_time = int(time.time()) - 60
                     sub_id = f"nip46_{int(time.time())}"
                     await ws.send(
                         json.dumps(
@@ -134,12 +134,11 @@ class Nip46Client:
                         )
                     )
 
-                    # Small delay to ensure subscription is active
                     await asyncio.sleep(0.2)
 
-                    # Build connect request
-                    temp_hex = self.temp_pubkey.to_hex()
-                    params = [temp_hex]
+                    # QR flow: [client_pubkey] only (no secret)
+                    # Paste flow: [client_pubkey, secret]
+                    params = [self.temp_pubkey.to_hex()]
                     if passphrase:
                         params.append(passphrase)
 
@@ -156,9 +155,10 @@ class Nip46Client:
                         Nip44Version.V2,
                     )
 
-                    # Create and sign event
-                    event = EventBuilder(Kind(NIP46_KIND), encrypted)
-                    event = event.build(self.temp_pubkey).sign_with_keys(self.local_keys)
+                    # Create and sign event WITH p-tag per NIP-46 spec
+                    builder = EventBuilder(Kind(NIP46_KIND), encrypted)
+                    builder = builder.tags([Tag.parse(["p", self.bunker_pubkey.to_hex()])])
+                    event = builder.build(self.temp_pubkey).sign_with_keys(self.local_keys)
                     event_json = json.loads(event.as_json())
 
                     # Send the event - bunker will push response to us
@@ -202,7 +202,7 @@ class Nip46Client:
                                     pass
                             elif data[0] == "EOSE":
                                 pass  # Subscription confirmed
-                        except asyncio.TimeoutError:
+                        except TimeoutError:
                             continue
 
                     return False
@@ -212,24 +212,13 @@ class Nip46Client:
                 return False
 
         try:
-            # Try ALL relays in parallel
             tasks = [asyncio.create_task(try_relay(r)) for r in self.relays]
-            done, pending = await asyncio.wait(
-                tasks, timeout=15, return_when=asyncio.FIRST_COMPLETED
-            )
-
-            # Cancel pending tasks
-            for task in pending:
-                task.cancel()
-
-            # Check if any succeeded
+            done, _pending = await asyncio.wait(tasks, timeout=15)
             for task in done:
                 if task.result():
                     return True
-
             print("No bunker response from any relay")
             return False
-
         except Exception as e:
             print(f"Failed to connect: {e}")
             return False
@@ -262,8 +251,6 @@ class Nip46Client:
 
     async def _send_request(self, method: str, params: list) -> NIP46Response:
         """Send a NIP-46 request and wait for response over WebSocket."""
-        import websockets
-
         if not self._connected or not self._ws:
             return NIP46Response(id="", result=None, error="Not connected")
 
@@ -278,9 +265,10 @@ class Nip46Client:
             Nip44Version.V2,
         )
 
-        # Create and sign event
-        event = EventBuilder(Kind(NIP46_KIND), encrypted)
-        event = event.build(self.temp_pubkey).sign_with_keys(self.local_keys)
+        # Create and sign event WITH p-tag per NIP-46 spec
+        builder = EventBuilder(Kind(NIP46_KIND), encrypted)
+        builder = builder.tags([Tag.parse(["p", self.bunker_pubkey.to_hex()])])
+        event = builder.build(self.temp_pubkey).sign_with_keys(self.local_keys)
         event_json = json.loads(event.as_json())
 
         # Subscribe to response
@@ -291,7 +279,11 @@ class Nip46Client:
                 [
                     "REQ",
                     sub_id,
-                    {"kinds": [NIP46_KIND], "#p": [self.temp_pubkey.to_hex()], "since": since_time},
+                    {
+                        "kinds": [NIP46_KIND],
+                        "#p": [self.temp_pubkey.to_hex()],
+                        "since": since_time,
+                    },
                 ]
             )
         )
@@ -323,7 +315,7 @@ class Nip46Client:
                         pass
                 elif data[0] == "EOSE":
                     pass
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 continue
 
         return NIP46Response(id=request_id, result=None, error="Timeout")
@@ -479,33 +471,74 @@ async def connect_to_bunker(
 
     if saved_nsec:
         local_keys = Keys.parse(saved_nsec)
-        print(f"Using saved client keys from QR setup")
+        print("Using saved client keys from QR setup")
     else:
         local_keys = Keys.generate()
-        print(f"Generated new client keys (Paste URI flow)")
+        print("Generated new client keys (Paste URI flow)")
 
-    # Get all relays to use (user-specified + default + bunker URI relays)
+    # Get relays to use - CRITICAL for reconnection
     all_relays = set()
 
-    # Add relays from bunker URI (important for Paste URI flow)
+    # For QR flow reconnection: use CLIENT's relays AND bunker's relays
+    if saved_nsec:
+        # Add client's relays
+        saved_relays = config.get("signing.relays")
+        if saved_relays:
+            if isinstance(saved_relays, str):
+                try:
+                    client_relays = json.loads(saved_relays)
+                except json.JSONDecodeError:
+                    client_relays = None
+            elif isinstance(saved_relays, list):
+                client_relays = saved_relays
+            else:
+                client_relays = None
+
+            if client_relays and isinstance(client_relays, list):
+                print(f"DEBUG: client_relays = {client_relays}")
+                for r in client_relays:
+                    if isinstance(r, str):
+                        all_relays.add(r.rstrip("/"))
+                print(f"DEBUG: all_relays after client = {all_relays}")
+                print(f"Using {len(client_relays)} client's relays from QR setup")
+
+        # Add bunker's relays from URI for reconnection
+        nip46_uri = config.get("signing.nip46_uri")
+        if nip46_uri:
+            parsed = parse_bunker_uri(nip46_uri)
+            if parsed and parsed.get("relays"):
+                for r in parsed["relays"]:
+                    all_relays.add(r.rstrip("/") if isinstance(r, str) else r)
+                print(f"Using {len(parsed['relays'])} bunker's relays from URI")
+
+    # Add user-specified relays (handle both string JSON and list)
+    if relays:
+        if isinstance(relays, str):
+            try:
+                relays = json.loads(relays)
+            except json.JSONDecodeError:
+                relays = None
+        if relays and isinstance(relays, list):
+            for r in relays:
+                if isinstance(r, str):
+                    all_relays.add(r.rstrip("/"))
+
+    # Add relays from bunker URI (for Paste URI flow when no client keys)
     nip46_uri = config.get("signing.nip46_uri")
-    if nip46_uri:
+    if nip46_uri and not saved_nsec:
         parsed = parse_bunker_uri(nip46_uri)
         if parsed and parsed.get("relays"):
             for r in parsed["relays"]:
-                all_relays.add(r.rstrip("/"))
+                all_relays.add(r.rstrip("/") if isinstance(r, str) else r)
 
-    # Add user-specified relays
-    if relays:
-        for r in relays:
-            all_relays.add(r.rstrip("/"))
-
-    # Add default relays
+    # Add default relays as fallback
     for r in NIP46_RELAYS:
-        all_relays.add(r.rstrip("/"))
+        all_relays.add(r.rstrip("/") if isinstance(r, str) else r)
 
     relay_list = list(all_relays)
-    print(f"Using {len(relay_list)} relays: {[r[:30] for r in relay_list]}")
+    print(
+        f"Using {len(relay_list)} relays: {[r[:30] if isinstance(r, str) else r for r in relay_list]}"
+    )
 
     # For QR flow (saved client keys), don't send secret - session already established
     send_secret = passphrase
@@ -529,5 +562,11 @@ async def connect_to_bunker(
         return None
 
     print(f"Connected to bunker. User pubkey: {user_pubkey[:16]}...")
+
+    # Save user_pubkey to config for persistence (critical for session restoration)
+    config.set("signing.user_pubkey", user_pubkey)
+    # Also save as agent.npub so UI shows Dumclaw's correct identity
+    config.set("agent.npub", user_pubkey)
+    config.save()
 
     return client

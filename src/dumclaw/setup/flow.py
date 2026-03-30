@@ -348,6 +348,134 @@ class SetupFlow:
         """Get the client keys (for signing requests to bunker)."""
         return self.keys
 
+    async def get_dumclaw_pubkey(self, timeout: float = 15) -> Optional[str]:
+        """
+        Get Dumclaw's actual pubkey from bunker after connection.
+
+        Call this after wait_for_connection() succeeds to get the real
+        user pubkey that the bunker manages.
+
+        Args:
+            timeout: Seconds to wait for response
+
+        Returns:
+            Dumclaw's actual hex pubkey, or None on failure
+        """
+        if not self.keys or not self.state or not self.state.bunker_pubkey:
+            print("[QR Setup] Cannot get pubkey: no active connection")
+            return None
+
+        import websockets
+
+        sk = self.keys.secret_key()
+        client_pk = self.keys.public_key().to_hex()
+        bunker_pk = self.state.bunker_pubkey
+
+        async def try_relay(relay: str) -> Optional[str]:
+            try:
+                relay_url = relay.rstrip("/")
+                async with websockets.connect(relay_url, ping_interval=None) as ws:
+                    # Subscribe for responses
+                    since_time = int(time.time())
+                    sub_id = f"pubkey_{int(time.time())}"
+                    await ws.send(
+                        json.dumps(
+                            [
+                                "REQ",
+                                sub_id,
+                                {"kinds": [24133], "#p": [client_pk], "since": since_time},
+                            ]
+                        )
+                    )
+
+                    # Wait for EOSE
+                    eose_received = False
+                    start = time.time()
+                    while time.time() - start < 5:
+                        try:
+                            msg = await asyncio.wait_for(ws.recv(), timeout=2)
+                            data = json.loads(msg)
+                            if data[0] == "EOSE" and data[1] == sub_id:
+                                eose_received = True
+                                break
+                        except asyncio.TimeoutError:
+                            break
+
+                    print(
+                        f"[QR Setup] Subscribed for pubkey on {relay}, EOSE: {eose_received}",
+                        flush=True,
+                    )
+
+                    # Send get_public_key request (params: empty)
+                    req_id = f"gpk_{int(time.time() * 1000)}"
+                    request = {"id": req_id, "method": "get_public_key", "params": []}
+
+                    encrypted = nip44_encrypt(
+                        sk, PublicKey.parse(bunker_pk), json.dumps(request), Nip44Version.V2
+                    )
+
+                    # Build event WITH p-tag per NIP-46 spec
+                    builder = EventBuilder(Kind(24133), encrypted)
+                    builder = builder.tags([Tag.parse(["p", bunker_pk])])
+                    signed = builder.build(self.keys.public_key()).sign_with_keys(self.keys)
+                    event = json.loads(signed.as_json())
+
+                    await ws.send(json.dumps(["EVENT", event]))
+                    print(f"[QR Setup] Sent get_public_key request on {relay}", flush=True)
+
+                    # Wait for response
+                    start = time.time()
+                    while time.time() - start < timeout:
+                        try:
+                            msg = await asyncio.wait_for(ws.recv(), timeout=5)
+                            data = json.loads(msg)
+
+                            if data[0] == "EVENT" and len(data) > 2:
+                                # Decrypt response
+                                try:
+                                    decrypted = nip44_decrypt(
+                                        sk, PublicKey.parse(bunker_pk), data[2]["content"]
+                                    )
+                                    response = json.loads(decrypted)
+                                    print(
+                                        f"[QR Setup] Decrypted pubkey response: {response}",
+                                        flush=True,
+                                    )
+
+                                    # Check if this is our response by ID
+                                    if response.get("id") == req_id and response.get("result"):
+                                        result = response["result"]
+                                        # Validate it's a valid hex pubkey
+                                        if isinstance(result, str) and len(result) == 64:
+                                            print(
+                                                f"[QR Setup] Got Dumclaw pubkey: {result[:20]}..."
+                                            )
+                                            return result
+                                except Exception as e:
+                                    print(f"[QR Setup] Decrypt failed: {e}")
+
+                        except asyncio.TimeoutError:
+                            continue
+
+                    print(f"[QR Setup] Timeout waiting for pubkey on {relay}")
+                    return None
+
+            except Exception as e:
+                print(f"[QR Setup] Relay {relay} error getting pubkey: {e}")
+                return None
+
+        # Try all relays in parallel
+        tasks = [asyncio.create_task(try_relay(r)) for r in self.state.relays]
+        done, _pending = await asyncio.wait(tasks, timeout=timeout)
+
+        for task in done:
+            result = task.result()
+            if result:
+                return result
+
+        print("[QR Setup] No pubkey response from any relay")
+        return None
+
     def clear(self):
         """Clear setup state and start fresh."""
         if self.state_file.exists():

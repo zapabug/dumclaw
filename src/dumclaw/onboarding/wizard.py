@@ -3,9 +3,9 @@ Dumclaw v2 - Onboarding Wizard
 Modern interactive CLI setup
 """
 
-import sys
+import json
 import re
-from typing import Optional
+import sys
 
 try:
     from InquirerPy import inquirer
@@ -138,7 +138,7 @@ def generate_uri_display(uri: str) -> str:
     return "\n".join(lines)
 
 
-def run_wizard(name: Optional[str] = None, force: bool = False, defaults: bool = False):
+def run_wizard(name: str | None = None, force: bool = False, defaults: bool = False):
     clear_screen()
     print_banner()
 
@@ -232,6 +232,7 @@ def run_wizard(name: Optional[str] = None, force: bool = False, defaults: bool =
             # Generate QR
             try:
                 import qrcode
+
                 from dumclaw.setup.flow import SetupFlow
 
                 setup = SetupFlow()
@@ -265,34 +266,37 @@ def run_wizard(name: Optional[str] = None, force: bool = False, defaults: bool =
 
                 try:
                     import asyncio
+
                     from dumclaw.config import Config
-                    from dumclaw.network.nip46_client import connect_to_bunker
 
                     actual_bunker_pubkey = asyncio.run(setup.wait_for_connection(timeout=60))
                     if actual_bunker_pubkey:
                         print(f"\n{GREEN}Bunker connected!{RESET}")
                         print(f"Bunker pubkey: {actual_bunker_pubkey[:20]}...")
-                        bunker_secret = setup.state.secret  # Capture secret from QR flow
 
-                        # Test reconnection immediately
-                        print("\nTesting reconnection...")
+                        # Get Dumclaw's actual pubkey from bunker
+                        print(f"\n{YELLOW}Getting Dumclaw's identity from bunker...{RESET}")
+                        dumclaw_npub = asyncio.run(setup.get_dumclaw_pubkey(timeout=15))
+                        if dumclaw_npub:
+                            print(f"Dumclaw npub: {dumclaw_npub[:20]}...")
+                            npub = dumclaw_npub  # Use real npub instead of temp key
+                        else:
+                            print(
+                                f"{YELLOW}Warning: Could not get Dumclaw's pubkey from bunker{RESET}"
+                            )
+
+                        # Save config with complete session info
                         config_test = Config.load()
                         config_test.set("signing.bunker_pubkey", actual_bunker_pubkey)
                         config_test.set("signing.client_nsec", setup.keys.secret_key().to_hex())
-                        config_test.save()
-
-                        async def test_and_disconnect():
-                            bunker = await connect_to_bunker(actual_bunker_pubkey, None, None)
-                            if bunker:
-                                await bunker.disconnect()
-                                return True
-                            return False
-
-                        reconnected = asyncio.run(test_and_disconnect())
-                        if reconnected:
-                            print(f"  Reconnection: {GREEN}SUCCESS{RESET}")
+                        # Save CLIENT's relays (from QR setup) - critical for reconnection!
+                        # Save as JSON string if it's a list, otherwise save as-is
+                        if isinstance(setup.state.relays, list):
+                            config_test.set("signing.relays", json.dumps(setup.state.relays))
                         else:
-                            print(f"  Reconnection: {YELLOW}FAILED (will retry on use){RESET}")
+                            config_test.set("signing.relays", setup.state.relays)
+                        config_test.save()
+                        print("Configuration saved!")
                     else:
                         print(f"\n{YELLOW}Warning: Could not verify bunker connection{RESET}")
                 except Exception as e:
@@ -378,6 +382,7 @@ def run_wizard(name: Optional[str] = None, force: bool = False, defaults: bool =
         config.set("signing.bunker_pubkey", None)
         config.set("signing.bunker_secret", None)
         config.set("signing.nip46_relays", None)
+        config.set("signing.relays", None)
         config.set("signing.client_nsec", None)
         if actual_bunker_pubkey:
             config.set("signing.bunker_pubkey", actual_bunker_pubkey)
@@ -387,6 +392,9 @@ def run_wizard(name: Optional[str] = None, force: bool = False, defaults: bool =
                 print("  Bunker secret: saved")
             if relays:
                 config.set("signing.nip46_relays", relays)
+                config.set(
+                    "signing.relays", json.dumps(relays)
+                )  # Also save for QR flow reconnection
                 print(f"  Relays: {', '.join(relays)}")
             # Save client nsec from QR setup
             if bunker_method == 1 and setup is not None:
@@ -423,13 +431,14 @@ Summary:
 
     if start_web:
         print(f"\n{GREEN}Starting Dumclaw web interface...{RESET}")
-        from dumclaw.ui.web import DumclawWeb
         import uvicorn
+
+        from dumclaw.ui.web import DumclawWeb
 
         web = DumclawWeb()
         uvicorn.run(web.app, host=web.host, port=web.port, log_level="warning")
     else:
-        print(f"""
+        print("""
 Next steps:
   dumclaw web       - Start web interface
   dumclaw status   - Check agent status

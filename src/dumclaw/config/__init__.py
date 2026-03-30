@@ -2,6 +2,7 @@
 Dumclaw v2 - TOML Configuration System
 """
 
+import json
 import tomli
 import tomli_w
 from pathlib import Path
@@ -172,6 +173,7 @@ class Config:
 
                     if not self.get("signing.nip46_relays") and parsed.get("relays"):
                         self.set("signing.nip46_relays", parsed["relays"])
+                        self.set("signing.relays", json.dumps(parsed["relays"]))
                         needs_save = True
 
                     if needs_save:
