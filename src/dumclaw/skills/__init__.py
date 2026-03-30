@@ -10,6 +10,12 @@ from typing import Any
 
 from .base import BaseSkill, SkillResult
 from .dm import DMSkill, get_dm_skill
+from .memory import (
+    MemorySearchSkill,
+    MemoryStoreSkill,
+    get_memory_search_skill,
+    get_memory_store_skill,
+)
 from .set_admin import SetAdminSkill, get_set_admin_skill
 
 SKILLS_REGISTRY: dict[str, BaseSkill] = {}
@@ -106,6 +112,8 @@ def initialize_skills():
     """Initialize all built-in skills."""
     register_skill(get_dm_skill())
     register_skill(get_set_admin_skill())
+    register_skill(get_memory_search_skill())
+    register_skill(get_memory_store_skill())
     get_tools_functions()
 
 
@@ -116,6 +124,10 @@ __all__ = [
     "get_dm_skill",
     "SetAdminSkill",
     "get_set_admin_skill",
+    "MemorySearchSkill",
+    "MemoryStoreSkill",
+    "get_memory_search_skill",
+    "get_memory_store_skill",
     "register_skill",
     "get_skill",
     "get_all_skills",

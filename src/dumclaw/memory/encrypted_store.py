@@ -1,3 +1,4 @@
+import base64
 import os
 import pickle
 from pathlib import Path
@@ -45,25 +46,35 @@ class EncryptedMemoryStore:
         self.key_path.chmod(0o600)
 
     async def store(self, role: str, content: str) -> None:
-        self._encrypt(content)
-        content_id = self.db.add_interaction(role, content)
+        encrypted_content = self._encrypt(content)
+        content_id = self.db.add_interaction(role, encrypted_content)
         vector = embed(content)
-
         self.db.add_embedding(content_id, pickle.dumps(vector), "nomic-embed-text")
 
-    async def retrieve(self, query: str) -> list[str]:
-        rows = self.db.search(query)
-        return [row["content"] for row in rows]
+    def retrieve_by_id(self, content_id: int) -> str | None:
+        row = self.db.get_interaction(content_id)
+        if row and row.get("content"):
+            encrypted_bytes = base64.b64decode(row["content"])
+            return self._decrypt(encrypted_bytes)
+        return None
 
     async def search_memories(
-        self, query: str, embedder=None, limit: int = 5
+        self, query: str, limit: int = 5
     ) -> list[tuple[dict, float]]:
         results = []
-        rows = self.db.search(query, limit)
+        rows = self.db.search_by_embedding(query, limit)
         for row in rows:
+            encrypted_content = row.get("content", "")
+            if encrypted_content:
+                try:
+                    decrypted = self._decrypt(base64.b64decode(encrypted_content))
+                except Exception:
+                    decrypted = "[decryption failed]"
+            else:
+                decrypted = ""
             memory = {
-                "user": row["content"] if row["role"] == "user" else "",
-                "assistant": row["content"] if row["role"] == "assistant" else "",
+                "user": decrypted if row["role"] == "user" else "",
+                "assistant": decrypted if row["role"] == "assistant" else "",
                 "timestamp": row["timestamp"],
             }
             results.append((memory, 1.0))

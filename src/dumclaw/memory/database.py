@@ -1,6 +1,25 @@
+import pickle
 import sqlite3
 from pathlib import Path
 from typing import Any
+
+try:
+    import numpy as np
+
+    HAS_NUMPY = True
+except ImportError:
+    HAS_NUMPY = False
+
+
+def cosine_similarity(a: list[float], b: list[float]) -> float:
+    if HAS_NUMPY:
+        a = np.array(a)
+        b = np.array(b)
+        return float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b)))
+    dot_product = sum(x * y for x, y in zip(a, b, strict=True))
+    magnitude_a = sum(x * x for x in a) ** 0.5
+    magnitude_b = sum(x * x for x in b) ** 0.5
+    return dot_product / (magnitude_a * magnitude_b) if magnitude_a and magnitude_b else 0.0
 
 
 class MemoryDatabase:
@@ -102,3 +121,39 @@ class MemoryDatabase:
                 "embeddings": row[1],
                 "wisdom": row[2],
             }
+
+    def get_interaction(self, content_id: int) -> dict[str, Any] | None:
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.execute(
+                "SELECT id, role, content, timestamp FROM interactions WHERE id = ?",
+                (content_id,)
+            )
+            row = cursor.fetchone()
+            return dict(row) if row else None
+
+    def search_by_embedding(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
+        from .embedding import embed
+
+        query_vector = embed(query)
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            cursor = conn.execute(
+                "SELECT e.content_id, e.vector, i.role, i.timestamp FROM embeddings e JOIN interactions i ON e.content_id = i.id",
+            )
+            rows = cursor.fetchall()
+
+        results = []
+        for row in rows:
+            stored_vector = pickle.loads(row["vector"])
+            similarity = cosine_similarity(query_vector, stored_vector)
+            results.append({
+                "id": row["content_id"],
+                "role": row["role"],
+                "content": "",  # Encrypted - let caller decrypt
+                "timestamp": row["timestamp"],
+                "similarity": similarity,
+            })
+
+        results.sort(key=lambda x: x["similarity"], reverse=True)
+        return results[:limit]
