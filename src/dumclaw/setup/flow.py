@@ -15,9 +15,17 @@ from dataclasses import dataclass
 
 try:
     from nostr_sdk import (
-        Keys, SecretKey, PublicKey, EventBuilder, Kind, Tag,
-        nip44_encrypt, nip44_decrypt, Nip44Version
+        Keys,
+        SecretKey,
+        PublicKey,
+        EventBuilder,
+        Kind,
+        Tag,
+        nip44_encrypt,
+        nip44_decrypt,
+        Nip44Version,
     )
+
     NOSTR_SDK_AVAILABLE = True
 except ImportError:
     NOSTR_SDK_AVAILABLE = False
@@ -26,13 +34,14 @@ except ImportError:
 @dataclass
 class SetupState:
     """State for the setup flow."""
+
     secret: str = ""
     client_pubkey: str = ""
     bunker_pubkey: Optional[str] = None
     relays: list = None
     status: str = "pending"  # pending, waiting, connected, error
     error: Optional[str] = None
-    
+
     def __post_init__(self):
         if self.relays is None:
             self.relays = [
@@ -45,7 +54,7 @@ class SetupState:
 class SetupFlow:
     """
     Handles the QR code setup flow for connecting to a NIP-46 bunker.
-    
+
     Flow:
     1. Generate QR code with secret S1
     2. User scans with Bunker app
@@ -53,7 +62,7 @@ class SetupFlow:
     4. Bunker sends its pubkey
     5. Dumclaw calls setup_key_in_bunker()
     """
-    
+
     def __init__(self, state_dir: Optional[Path] = None):
         self.state_dir = state_dir or Path.home() / ".dumclaw"
         self.state_file = self.state_dir / "setup_state.json"
@@ -61,14 +70,14 @@ class SetupFlow:
         self.state: Optional[SetupState] = None
         self._listeners: list = []
         self._connection_task: Optional[asyncio.Task] = None
-        
+
     def generate_qr_data(self, relays: list | None = None) -> dict:
         """
         Generate data for QR code display.
-        
+
         Args:
             relays: List of relay URLs (uses defaults if None)
-        
+
         Returns dict with:
         - uri: The nostrconnect:// URI
         - secret: The secret for the connection
@@ -76,69 +85,73 @@ class SetupFlow:
         """
         if not NOSTR_SDK_AVAILABLE:
             raise RuntimeError("nostr-sdk not installed")
-        
+
         if relays is None:
-            relays = self.state.relays if self.state else [
-                "wss://relay.primal.net",
-                "wss://relay.snort.social",
-                "wss://nos.lol",
-            ]
-        
+            relays = (
+                self.state.relays
+                if self.state
+                else [
+                    "wss://relay.primal.net",
+                    "wss://relay.snort.social",
+                    "wss://nos.lol",
+                ]
+            )
+
         self.keys = Keys.generate()
         client_pk = self.keys.public_key().to_hex()
-        
+
         secret_bytes = os.urandom(32)
         secret = base64.b64encode(secret_bytes).decode()
-        
+
         relay_params = "&".join([f"relay={r}" for r in relays])
         uri = f"nostrconnect://{client_pk}?{relay_params}&secret={secret}&name=Dumclaw"
-        
+
         self.state = SetupState(
-            secret=secret,
-            client_pubkey=client_pk,
-            relays=relays,
-            status="waiting"
+            secret=secret, client_pubkey=client_pk, relays=relays, status="waiting"
         )
         self._save_state()
-        
+
         return {
             "uri": uri,
             "secret": secret,
             "client_pubkey": client_pk,
             "relays": relays,
         }
-    
+
     def get_qr_uri(self) -> str:
         """Get the connection URI for QR code."""
         if not self.state:
             data = self.generate_qr_data()
             return data["uri"]
         return f"nostrconnect://{self.state.client_pubkey}?secret={self.state.secret}&name=Dumclaw"
-    
+
     def _save_state(self):
         """Save setup state to disk."""
         if not self.state:
             return
-        
+
         self.state_dir.mkdir(parents=True, exist_ok=True)
         with open(self.state_file, "w") as f:
-            json.dump({
-                "secret": self.state.secret,
-                "client_pubkey": self.state.client_pubkey,
-                "bunker_pubkey": self.state.bunker_pubkey,
-                "relays": self.state.relays,
-                "status": self.state.status,
-            }, f)
-    
+            json.dump(
+                {
+                    "secret": self.state.secret,
+                    "client_pubkey": self.state.client_pubkey,
+                    "bunker_pubkey": self.state.bunker_pubkey,
+                    "relays": self.state.relays,
+                    "status": self.state.status,
+                },
+                f,
+            )
+
     def _load_state(self) -> bool:
         """Load existing setup state."""
         if not self.state_file.exists():
             return False
-        
+
         try:
             with open(self.state_file) as f:
                 data = json.load(f)
-            
+
             self.state = SetupState(
                 secret=data.get("secret", ""),
                 client_pubkey=data.get("client_pubkey", ""),
@@ -146,146 +159,195 @@ class SetupFlow:
                 relays=data.get("relays", self.state.relays if self.state else SetupState().relays),
                 status=data.get("status", "pending"),
             )
-            
+
             # Restore keys if we have the secret key stored
             if self.state.secret:
                 # We can't restore keys from just the secret - need the client_sk
                 # So we'll regenerate and expect re-setup
                 pass
-                
+
             return True
         except Exception:
             return False
-    
-    async def wait_for_connection(self, timeout: int = 120, 
-                                  progress_callback: Optional[Callable] = None) -> str:
+
+    async def wait_for_connection(
+        self, timeout: int = 120, progress_callback: Optional[Callable] = None
+    ) -> str:
         """
         Wait for bunker to connect.
-        
+
         Args:
             timeout: Seconds to wait for connection
             progress_callback: Optional callback(scanner_status, message)
-            
+
         Returns:
             Bunker pubkey if successful
         """
         if not NOSTR_SDK_AVAILABLE:
             raise RuntimeError("nostr-sdk not installed")
-        
+
         if not self.keys or not self.state:
             raise RuntimeError("Call generate_qr_data() first")
-        
+
         client_pk = self.state.client_pubkey
-        
+
         async def try_relay(relay: str) -> Optional[str]:
             try:
                 import websockets
-                
+
                 sk = self.keys.secret_key()
-                
+
                 async with websockets.connect(relay, ping_interval=None) as ws:
                     # Subscribe for responses
                     since_time = int(time.time())
-                    await ws.send(json.dumps([
-                        "REQ", f"setup_{int(time.time())}",
-                        {"kinds": [24133], "#p": [client_pk], "since": since_time}
-                    ]))
-                    await asyncio.sleep(0.3)
-                    
-                    # Send connect request (secret proves we're the right recipient)
-                    req_id = f"con_{int(time.time()*1000)}"
+                    sub_id = f"setup_{int(time.time())}"
+                    await ws.send(
+                        json.dumps(
+                            [
+                                "REQ",
+                                sub_id,
+                                {"kinds": [24133], "#p": [client_pk], "since": since_time},
+                            ]
+                        )
+                    )
+
+                    # Wait for EOSE to confirm subscription
+                    eose_received = False
+                    start = time.time()
+                    while time.time() - start < 5:
+                        try:
+                            msg = await asyncio.wait_for(ws.recv(), timeout=2)
+                            data = json.loads(msg)
+                            if data[0] == "EOSE" and data[1] == sub_id:
+                                eose_received = True
+                                break
+                        except asyncio.TimeoutError:
+                            break
+
+                    print(f"[QR Setup] Subscribed on {relay}, EOSE: {eose_received}", flush=True)
+
+                    # Send connect request
+                    req_id = f"con_{int(time.time() * 1000)}"
                     request = {
-                        "id": req_id, 
-                        "method": "connect", 
+                        "id": req_id,
+                        "method": "connect",
                         "params": [
                             self.state.secret,  # Secret for auth
                             "Dumclaw Setup",
-                            "get_public_key,sign_event,get_encryption_key,set_encryption_key"
-                        ]
+                            "get_public_key,sign_event,get_encryption_key,set_encryption_key",
+                        ],
                     }
-                    
+
                     encrypted = nip44_encrypt(
-                        sk, 
-                        PublicKey.parse(client_pk), 
-                        json.dumps(request),
-                        Nip44Version.V2
+                        sk, PublicKey.parse(client_pk), json.dumps(request), Nip44Version.V2
                     )
-                    
+
                     # Build event - no p-tag since we don't know bunker's pubkey yet
                     builder = EventBuilder(Kind(24133), encrypted)
                     signed = builder.build(self.keys.public_key()).sign_with_keys(self.keys)
                     event = json.loads(signed.as_json())
-                    
+
                     await ws.send(json.dumps(["EVENT", event]))
-                    
+                    print(f"[QR Setup] Sent connect request on {relay}", flush=True)
+
                     # Wait for response
                     start = time.time()
+                    events_received = 0
                     while time.time() - start < timeout:
                         try:
                             msg = await asyncio.wait_for(ws.recv(), timeout=5)
                             data = json.loads(msg)
-                            
-                            if data[0] == "EVENT":
+                            events_received += 1
+                            print(f"[QR Setup] Received {data[0]} on {relay}", flush=True)
+
+                            if data[0] == "EVENT" and len(data) > 2:
                                 bunker_pk = data[2]["pubkey"]
-                                
+
                                 # Try to decrypt
                                 try:
-                                    decrypted = nip44_decrypt(sk, PublicKey.parse(bunker_pk), data[2]["content"])
+                                    decrypted = nip44_decrypt(
+                                        sk, PublicKey.parse(bunker_pk), data[2]["content"]
+                                    )
                                     response = json.loads(decrypted)
-                                    
-                                    if response.get("result") == "ack":
+                                    print(f"[QR Setup] Decrypted response: {response}", flush=True)
+
+                                    result = response.get("result", "")
+
+                                    # Check for ack or encrypted key format (base64..., )
+                                    if result == "ack" or (
+                                        isinstance(result, str) and result.endswith(", ")
+                                    ):
+                                        # Connection successful!
+                                        await ws.close()
                                         self.state.bunker_pubkey = bunker_pk
                                         self.state.status = "connected"
                                         self._save_state()
+                                        print(f"[QR Setup] Bunker connected!")
                                         return bunker_pk
                                     elif response.get("error"):
                                         if progress_callback:
-                                            progress_callback("error", f"Relay {relay} error: {response.get('error')}")
+                                            progress_callback(
+                                                "error",
+                                                f"Relay {relay} error: {response.get('error')}",
+                                            )
                                         return None
-                                except Exception:
-                                    pass
-                            elif data[0] == "EOSE":
-                                pass
-                                
+                                except Exception as e:
+                                    print(f"[QR Setup] Decrypt failed: {e}")
+
                         except asyncio.TimeoutError:
                             continue
-                            
+
+                    print(
+                        f"[QR Setup] No bunker response on {relay} after {events_received} events"
+                    )
+
             except Exception as e:
+                print(f"[QR Setup] Relay {relay} error: {e}")
                 if progress_callback:
                     progress_callback("error", f"Relay {relay} failed: {e}")
-            
+
             return None
-        
+
         # Try all relays in parallel
         if progress_callback:
             progress_callback("waiting", "Waiting for bunker connection...")
-        
-        tasks = [try_relay(r) for r in self.state.relays]
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-        
-        # Return first successful connection
-        for result in results:
+
+        # Create tasks
+        tasks = [asyncio.create_task(try_relay(r)) for r in self.state.relays]
+
+        # Wait for first successful result
+        done, pending = await asyncio.wait(
+            tasks, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
+        )
+
+        # Cancel pending tasks
+        for task in pending:
+            task.cancel()
+
+        # Check results
+        for task in done:
+            result = task.result()
             if result and isinstance(result, str):
                 if progress_callback:
                     progress_callback("connected", f"Connected to bunker!")
                 return result
-        
+
         raise TimeoutError("Connection timeout - did you scan with Bunker?")
-    
+
     def is_connected(self) -> bool:
         """Check if we have an active connection."""
         return self.state is not None and self.state.status == "connected"
-    
+
     def get_bunker_pubkey(self) -> Optional[str]:
         """Get the connected bunker pubkey."""
         if self.state:
             return self.state.bunker_pubkey
         return None
-    
+
     def get_client_keys(self) -> Optional[Keys]:
         """Get the client keys (for signing requests to bunker)."""
         return self.keys
-    
+
     def clear(self):
         """Clear setup state and start fresh."""
         if self.state_file.exists():
@@ -300,7 +362,7 @@ def generate_ascii_qr(uri: str) -> str:
         import qrcode
     except ImportError:
         return "Install qrcode: pip install qrcode[pil]"
-    
+
     qr = qrcode.QRCode(
         version=1,
         error_correction=qrcode.constants.ERROR_CORRECT_L,
@@ -309,21 +371,21 @@ def generate_ascii_qr(uri: str) -> str:
     )
     qr.add_data(uri)
     qr.make(fit=True)
-    
+
     lines = ["\n" + "=" * 50]
     lines.append("  SCAN THIS QR CODE WITH YOUR NIP-46 BUNKER")
     lines.append("=" * 50 + "\n")
-    
+
     for row in qr.modules:
         line = ""
         for cell in row:
             line += "██" if cell else "  "
         lines.append(line)
-    
+
     lines.append("\n" + "-" * 50)
     lines.append("  OR COPY THIS URI:")
     lines.append("-" * 50)
     lines.append(uri)
     lines.append("-" * 50 + "\n")
-    
+
     return "\n".join(lines)

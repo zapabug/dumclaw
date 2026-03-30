@@ -69,6 +69,8 @@ class DumclawWeb:
         self.cron_jobs: list[CronJob] = []
         self.conversation: list[dict] = []
         self._startup_complete = False
+        self.logs: list[dict] = []
+        self._max_logs = 100
 
         self._setup_routes()
         self._setup_default_relays()
@@ -115,6 +117,19 @@ class DumclawWeb:
                 item.status = "done"
         self._startup_complete = True
         self._broadcast_startup()
+        self.log("INFO", "Dumclaw initialized")
+
+    def log(self, level: str, message: str):
+        """Add a log entry with timestamp."""
+        timestamp = datetime.now().strftime("%H:%M:%S")
+        entry = {
+            "timestamp": timestamp,
+            "level": level,
+            "message": message,
+        }
+        self.logs.append(entry)
+        if len(self.logs) > self._max_logs:
+            self.logs = self.logs[-self._max_logs :]
 
     def _broadcast_startup(self):
         """Broadcast startup sequence to all WebSocket clients."""
@@ -186,6 +201,10 @@ class DumclawWeb:
         async def get_startup():
             return JSONResponse({"items": self.get_startup_items()})
 
+        @self.app.get("/api/logs")
+        async def get_logs():
+            return JSONResponse({"logs": list(reversed(self.logs[-20:]))})
+
         @self.app.get("/api/npubs")
         async def get_npubs():
             """Get npub info for toggle."""
@@ -216,10 +235,14 @@ class DumclawWeb:
 
         @self.app.post("/api/security/add-npub")
         async def add_npub(data: dict):
-            """Add an npub to allowed list."""
+            """Add an npub to allowed list (requires bunker permission in nip46 mode)."""
             npub = data.get("npub", "").strip()
             if not npub:
                 return JSONResponse({"success": False, "error": "No npub provided"})
+
+            approved, message = await self._request_bunker_permission("add_npub", npub)
+            if not approved:
+                return JSONResponse({"success": False, "error": f"Bunker denied: {message}"})
 
             from dumclaw.config import Config
 
@@ -235,8 +258,12 @@ class DumclawWeb:
 
         @self.app.post("/api/security/remove-npub")
         async def remove_npub(data: dict):
-            """Remove an npub from allowed list."""
+            """Remove an npub from allowed list (requires bunker permission in nip46 mode)."""
             npub = data.get("npub", "").strip()
+
+            approved, message = await self._request_bunker_permission("remove_npub", npub)
+            if not approved:
+                return JSONResponse({"success": False, "error": f"Bunker denied: {message}"})
 
             from dumclaw.config import Config
 
@@ -677,6 +704,45 @@ class DumclawWeb:
         except json.JSONDecodeError:
             pass
 
+    async def _request_bunker_permission(self, action: str, data: str) -> tuple[bool, str]:
+        """
+        Request permission from bunker for a security-sensitive action.
+
+        Args:
+            action: Name of the action (e.g., 'add_npub', 'remove_npub')
+            data: Data involved in the action
+
+        Returns:
+            Tuple of (approved, message)
+        """
+        from dumclaw.config import Config
+
+        config = Config.load()
+        if config.get("signing.mode") != "nip46":
+            return True, "bot_keys mode"
+
+        bunker_pubkey = config.get("signing.bunker_pubkey")
+        if not bunker_pubkey:
+            return False, "No bunker configured"
+
+        try:
+            from dumclaw.network.nip46_client import connect_to_bunker
+
+            relays = config.get("signing.nip46_relays")
+            bunker = await connect_to_bunker(
+                bunker_pubkey,
+                config.get("signing.bunker_secret"),
+                relays,
+            )
+            if not bunker:
+                return False, "Could not connect to bunker"
+
+            approved, message = await bunker.request_permission(action, data)
+            await bunker.disconnect()
+            return approved, message
+        except Exception as e:
+            return False, f"Bunker error: {e}"
+
     async def _process_message(self, message: str) -> dict[str, Any]:
         """Process a user message through the agent or direct Ollama."""
         import json
@@ -1031,25 +1097,39 @@ Privacy shield is active.""",
         return self._get_active_npub()
 
     def _get_dumclaw_npub(self) -> str | None:
-        """Get Dumclaw's own npub."""
+        """Get Dumclaw's own npub (in npub format)."""
+        hex_pk = None
         if self.agent and self.agent.config:
-            return self.agent.config.get("agent.npub")
-        from dumclaw.config import Config
+            hex_pk = self.agent.config.get("agent.npub")
+        if not hex_pk:
+            from dumclaw.config import Config
 
-        config = Config.load()
-        return config.get("agent.npub")
+            config = Config.load()
+            hex_pk = config.get("agent.npub")
+
+        if not hex_pk:
+            return None
+
+        if hex_pk.startswith("npub1"):
+            return hex_pk
+
+        try:
+            from nostr_sdk import PublicKey, nip19_encode
+
+            pk = PublicKey.parse(hex_pk)
+            return pk.to_bech32()
+        except Exception:
+            return hex_pk
 
     def _get_active_npub(self) -> str:
         """Get the currently displayed npub (shortened)."""
         view = getattr(self, "_npub_view", "dumclaw")
 
-        if view == "owner":
+        if view == "admin":
             from dumclaw.config import Config
 
             config = Config.load()
-            npub = (
-                config.get("security.owner_npub") or config.get("security.allowed_npubs", [None])[0]
-            )
+            npub = config.get("security.admin_npub")
         else:
             npub = self._get_dumclaw_npub()
 
@@ -3095,13 +3175,7 @@ Privacy shield is active.""",
                 logs: `
                     <div class="settings-group">
                         <div class="settings-group-title">Recent Logs</div>
-                        <pre style="font-size: 0.7rem; color: var(--text-dim); white-space: pre-wrap;">
-[10:23:45] INFO: Dumclaw initialized
-[10:23:46] INFO: Connecting to Ollama...
-[10:23:47] INFO: Model loaded: granite4:1b
-[10:23:48] INFO: Connecting to relays...
-[10:23:49] INFO: Ready
-                        </pre>
+                        <pre id="logs-container" style="font-size: 0.7rem; color: var(--text-dim); white-space: pre-wrap;">Loading logs...</pre>
                     </div>
                 `
             }};
@@ -3126,6 +3200,10 @@ Privacy shield is active.""",
             // Load skills list when skills tab is opened
             if (tab === 'skills') {{
                 loadSkills();
+            }}
+            // Load logs when logs tab is opened
+            if (tab === 'logs') {{
+                loadLogs();
             }}
             // Load bunker status when bunker tab is opened
             if (tab === 'bunker') {{
@@ -3240,6 +3318,30 @@ Privacy shield is active.""",
                                 <div class="cron-toggle ${{skill.enabled ? 'active' : ''}}" data-skill="${{skill.name}}"></div>
                             </div>
                         `).join('');
+                    }}
+                }});
+        }}
+        
+        // Logs tab functions
+        function loadLogs() {{
+            fetch('/api/logs')
+                .then(r => r.json())
+                .then(data => {{
+                    const container = document.getElementById('logs-container');
+                    if (container && data.logs) {{
+                        if (data.logs.length === 0) {{
+                            container.textContent = 'No logs yet';
+                        }} else {{
+                            container.textContent = data.logs.map(log =>
+                                `[${{log.timestamp}}] ${{log.level}}: ${{log.message}}`
+                            ).join('\\n');
+                        }}
+                    }}
+                }})
+                .catch(() => {{
+                    const container = document.getElementById('logs-container');
+                    if (container) {{
+                        container.textContent = 'Failed to load logs';
                     }}
                 }});
         }}

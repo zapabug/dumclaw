@@ -70,21 +70,33 @@ class SetAdminSkill(BaseSkill):
         if signing_mode == "nip46":
             bunker_pubkey = config.get("signing.bunker_pubkey")
             bunker_secret = config.get("signing.bunker_secret")
+            relays = config.get("signing.nip46_relays")
 
             if bunker_pubkey:
                 from ..network.nip46_client import connect_to_bunker
 
-                bunker = await connect_to_bunker(bunker_pubkey, bunker_secret)
-                if bunker:
-                    approved, message = await bunker.save_admin_key(npub)
-                    await bunker.disconnect()
+                print(f"[SetAdmin] Connecting to bunker: {bunker_pubkey[:16]}...")
+                bunker = await connect_to_bunker(bunker_pubkey, bunker_secret, relays)
 
-                    if not approved:
-                        return SkillResult(
-                            success=False,
-                            message=f"Bunker denied: {message}. Hint: Check your bunker app for permission.",
-                            error="bunker_denied",
-                        )
+                if not bunker:
+                    return SkillResult(
+                        success=False,
+                        message="Could not connect to bunker for permission. Check bunker status and try again. Hint: Make sure Bunker app is open.",
+                        error="bunker_unreachable",
+                    )
+
+                print(f"[SetAdmin] Connected, requesting permission for admin_npub...")
+                approved, message = await bunker.save_admin_key(npub)
+                await bunker.disconnect()
+
+                if not approved:
+                    return SkillResult(
+                        success=False,
+                        message=f"Bunker denied: {message}. Hint: Check your bunker app for permission.",
+                        error="bunker_denied",
+                    )
+
+                print(f"[SetAdmin] Bunker approved admin_npub save")
 
         config.set("security.admin_npub", npub)
         config.save()

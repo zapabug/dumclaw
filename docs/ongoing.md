@@ -4,6 +4,14 @@
 
 ## Todo
 
+- [ ] Investigate: verify LLM uses skill vs bypassing it
+
+## Blocked
+
+- [ ] Audit web.py for direct config writes (prompt injection risk) - NO direct admin_npub writes found
+
+## Done
+
 ## Blocked
 
 ## Done
@@ -80,3 +88,8 @@
   - SetAdminSkill requests bunker approval before saving admin_npub
   - Prevents prompt injection attacks
   - Bot keys mode bypasses bunker permission
+- Real logging system implemented:
+  - Added `self.logs` list and `log()` method to DumclawWeb
+  - Added `/api/logs` endpoint (returns latest 20 logs, newest first)
+  - Logs tab now loads dynamically from API
+  - Logs displayed with timestamp, level, and message

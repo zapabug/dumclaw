@@ -14,8 +14,7 @@ import uuid
 from dataclasses import dataclass
 
 from nostr_sdk import (
-    Client,
-    Event,
+    EventBuilder,
     Keys,
     Kind,
     Nip44Version,
@@ -26,6 +25,56 @@ from nostr_sdk import (
 
 NIP46_KIND = 24133
 NIP46_RELAYS = ["wss://relay.damus.io", "wss://relay.primal.net", "wss://nip17.com"]
+
+
+def parse_bunker_uri(uri: str) -> dict | None:
+    """
+    Parse a bunker URI into components.
+
+    Supports formats:
+    - bunker://<pubkey>?relay=<url>&relay=<url>
+    - nostrconnect://<pubkey>?relay=<url>&secret=<secret>&name=<name>
+
+    Returns:
+        dict with keys: pubkey, relays, secret (optional), name (optional)
+        None if parsing fails
+    """
+    try:
+        if uri.startswith("bunker://"):
+            uri = uri[9:]  # Remove bunker://
+        elif uri.startswith("nostrconnect://"):
+            uri = uri[14:]  # Remove nostrconnect://
+        else:
+            return None
+
+        if "?" not in uri:
+            return {"pubkey": uri, "relays": [], "secret": None, "name": None}
+
+        pubkey_part, query_part = uri.split("?", 1)
+        pubkey = pubkey_part.strip("/")
+
+        params = {}
+        for pair in query_part.split("&"):
+            if "=" in pair:
+                key, value = pair.split("=", 1)
+                key = key.strip()
+                value = value.strip()
+
+                if key == "relay":
+                    if "relays" not in params:
+                        params["relays"] = []
+                    params["relays"].append(value)
+                elif key in ("secret", "name"):
+                    params[key] = value
+
+        return {
+            "pubkey": pubkey,
+            "relays": params.get("relays", []),
+            "secret": params.get("secret"),
+            "name": params.get("name"),
+        }
+    except Exception:
+        return None
 
 
 @dataclass
@@ -50,46 +99,135 @@ class Nip46Client:
         self.local_keys = local_keys
         self.temp_pubkey = local_keys.public_key()
         self.relays = relays or NIP46_RELAYS
-        self.client = Client()
         self._connected = False
         self._user_pubkey: str | None = None
+        self._encryption_key: str | None = None
         self._pending_requests: dict[str, asyncio.Future] = {}
+        self._ws = None
+        self._relay_url = None
 
     async def connect(self, passphrase: str | None = None) -> bool:
         """
-        Connect to bunker using NIP-46 protocol.
-
-        Args:
-            passphrase: Optional passphrase for auth (QR flow uses secret)
-
-        Returns:
-            True if connection successful (ack received)
+        Connect to bunker using NIP-46 protocol over WebSocket.
         """
-        try:
-            for relay in self.relays:
-                await self.client.add_relay(relay)
-            await self.client.connect()
-            self._connected = True
+        import websockets
 
-            # Send connect request
-            # For QR flow: params = [temp_pubkey_hex]
-            # No secret needed - passphrase proves ownership of temp keypair
-            temp_hex = self.temp_pubkey.to_hex()
+        async def try_relay(relay: str) -> bool:
+            """Try to connect via a single relay."""
+            try:
+                relay_url = relay.rstrip("/")
+                async with websockets.connect(relay_url, ping_interval=None, open_timeout=5) as ws:
+                    # Subscribe FIRST - listen for events pushed to us
+                    since_time = int(time.time()) - 60  # Look back 60 seconds
+                    sub_id = f"nip46_{int(time.time())}"
+                    await ws.send(
+                        json.dumps(
+                            [
+                                "REQ",
+                                sub_id,
+                                {
+                                    "kinds": [NIP46_KIND],
+                                    "#p": [self.temp_pubkey.to_hex()],
+                                    "since": since_time,
+                                },
+                            ]
+                        )
+                    )
 
-            if passphrase:
-                params = [temp_hex, passphrase]
-            else:
-                params = [temp_hex]
+                    # Small delay to ensure subscription is active
+                    await asyncio.sleep(0.2)
 
-            response = await self._send_request("connect", params)
+                    # Build connect request
+                    temp_hex = self.temp_pubkey.to_hex()
+                    params = [temp_hex]
+                    if passphrase:
+                        params.append(passphrase)
 
-            # Check for ack
-            if response.result == "ack":
-                return True
-            elif response.error:
-                print(f"Bunker connect error: {response.error}")
+                    request = {
+                        "id": f"req_{int(time.time() * 1000)}",
+                        "method": "connect",
+                        "params": params,
+                    }
+
+                    encrypted = nip44_encrypt(
+                        self.local_keys.secret_key(),
+                        self.bunker_pubkey,
+                        json.dumps(request),
+                        Nip44Version.V2,
+                    )
+
+                    # Create and sign event
+                    event = EventBuilder(Kind(NIP46_KIND), encrypted)
+                    event = event.build(self.temp_pubkey).sign_with_keys(self.local_keys)
+                    event_json = json.loads(event.as_json())
+
+                    # Send the event - bunker will push response to us
+                    await ws.send(json.dumps(["EVENT", event_json]))
+
+                    # Wait for bunker to push response to us
+                    start = time.time()
+                    while time.time() - start < 10:
+                        try:
+                            msg = await asyncio.wait_for(ws.recv(), timeout=2)
+                            data = json.loads(msg)
+
+                            if data[0] == "EVENT" and len(data) > 2:
+                                # Try to decrypt the response
+                                try:
+                                    decrypted = nip44_decrypt(
+                                        self.local_keys.secret_key(),
+                                        PublicKey.parse(data[2]["pubkey"]),
+                                        data[2]["content"],
+                                    )
+                                    response = json.loads(decrypted)
+                                    result = response.get("result", "")
+
+                                    # Check for ack or encrypted key format
+                                    if result == "ack":
+                                        self._ws = ws
+                                        self._relay_url = relay_url
+                                        self._connected = True
+                                        return True
+                                    elif isinstance(result, str) and result.endswith(", "):
+                                        # Encrypted key received
+                                        self._encryption_key = result[:-2]
+                                        self._ws = ws
+                                        self._relay_url = relay_url
+                                        self._connected = True
+                                        return True
+                                    elif response.get("error"):
+                                        print(f"Bunker error: {response.get('error')}")
+                                        return False
+                                except Exception:
+                                    pass
+                            elif data[0] == "EOSE":
+                                pass  # Subscription confirmed
+                        except asyncio.TimeoutError:
+                            continue
+
+                    return False
+
+            except Exception as e:
+                print(f"Relay {relay} failed: {e}")
                 return False
 
+        try:
+            # Try ALL relays in parallel
+            tasks = [asyncio.create_task(try_relay(r)) for r in self.relays]
+            done, pending = await asyncio.wait(
+                tasks, timeout=15, return_when=asyncio.FIRST_COMPLETED
+            )
+
+            # Cancel pending tasks
+            for task in pending:
+                task.cancel()
+
+            # Check if any succeeded
+            for task in done:
+                if task.result():
+                    return True
+
+            print("No bunker response from any relay")
             return False
 
         except Exception as e:
@@ -123,9 +261,11 @@ class Nip46Client:
         return bool(s and len(s) == 64 and all(c in "0123456789abcdef" for c in s.lower()))
 
     async def _send_request(self, method: str, params: list) -> NIP46Response:
-        """Send a NIP-46 request and wait for response."""
-        if not self._connected:
-            await self.connect()
+        """Send a NIP-46 request and wait for response over WebSocket."""
+        import websockets
+
+        if not self._connected or not self._ws:
+            return NIP46Response(id="", result=None, error="Not connected")
 
         request_id = str(uuid.uuid4())
 
@@ -138,52 +278,55 @@ class Nip46Client:
             Nip44Version.V2,
         )
 
-        # Create and sign kind 24133 event
-        # For QR flow: subscribe with #p tag, but event has no p tag initially
-        event = Event(
-            pubkey=self.temp_pubkey,
-            kind=Kind(NIP46_KIND),
-            tags=[["p", self.bunker_pubkey.to_hex()]],
-            content=encrypted,
+        # Create and sign event
+        event = EventBuilder(Kind(NIP46_KIND), encrypted)
+        event = event.build(self.temp_pubkey).sign_with_keys(self.local_keys)
+        event_json = json.loads(event.as_json())
+
+        # Subscribe to response
+        since_time = int(time.time())
+        sub_id = f"req_{since_time}"
+        await self._ws.send(
+            json.dumps(
+                [
+                    "REQ",
+                    sub_id,
+                    {"kinds": [NIP46_KIND], "#p": [self.temp_pubkey.to_hex()], "since": since_time},
+                ]
+            )
         )
-        self.local_keys.sign_event(event)
 
-        # Create future for response
-        future = asyncio.Future()
-        self._pending_requests[request_id] = future
+        # Send event
+        await self._ws.send(json.dumps(["EVENT", event_json]))
 
-        await self.client.send_event(event)
+        # Wait for response
+        start = time.time()
+        while time.time() - start < 30:
+            try:
+                msg = await asyncio.wait_for(self._ws.recv(), timeout=5)
+                data = json.loads(msg)
 
-        try:
-            result = await asyncio.wait_for(future, timeout=30)
-            return result
-        except TimeoutError:
-            return NIP46Response(id=request_id, result=None, error="Timeout")
+                if data[0] == "EVENT" and len(data) > 2:
+                    try:
+                        decrypted = nip44_decrypt(
+                            self.local_keys.secret_key(), data[2]["pubkey"], data[2]["content"]
+                        )
+                        response = json.loads(decrypted)
 
-    async def _handle_response(self, event: Event):
-        """Handle incoming NIP-46 response event."""
-        try:
-            # Decrypt response (nip44_decrypt only takes 3 args)
-            decrypted = nip44_decrypt(
-                self.local_keys.secret_key(),
-                PublicKey.parse(event.pubkey()),
-                event.content(),
-            )
-            data = json.loads(decrypted)
+                        if response.get("id") == request_id:
+                            return NIP46Response(
+                                id=response.get("id", ""),
+                                result=response.get("result"),
+                                error=response.get("error"),
+                            )
+                    except Exception:
+                        pass
+                elif data[0] == "EOSE":
+                    pass
+            except asyncio.TimeoutError:
+                continue
 
-            response = NIP46Response(
-                id=data.get("id", ""),
-                result=data.get("result"),
-                error=data.get("error"),
-            )
-
-            # Complete the pending future
-            future = self._pending_requests.get(response.id)
-            if future and not future.done():
-                future.set_result(response)
-
-        except Exception as e:
-            print(f"Error handling response: {e}")
+        return NIP46Response(id=request_id, result=None, error="Timeout")
 
     async def nip04_encrypt(self, pubkey: str, plaintext: str) -> str | None:
         """
@@ -277,11 +420,34 @@ class Nip46Client:
         except Exception as e:
             return False, f"Bunker request failed: {e}"
 
+    async def request_permission(self, action: str, data: str) -> tuple[bool, str]:
+        """
+        Request generic permission from bunker for a security-sensitive action.
+
+        Args:
+            action: Name of the action (e.g., 'add_npub', 'remove_npub')
+            data: Data involved in the action
+
+        Returns:
+            Tuple of (approved, message)
+        """
+        try:
+            response = await self._send_request("request_permission", [action, data])
+
+            if response.result == "approved":
+                return True, "Bunker approved"
+
+            return False, response.error or "Bunker denied"
+
+        except Exception as e:
+            return False, f"Bunker request failed: {e}"
+
     async def disconnect(self):
         """Disconnect from relays."""
-        if self._connected:
-            await self.client.disconnect()
-            self._connected = False
+        if self._ws:
+            await self._ws.close()
+            self._ws = None
+        self._connected = False
 
     @property
     def user_pubkey(self) -> str | None:
@@ -297,19 +463,59 @@ async def connect_to_bunker(
 
     Args:
         bunker_pubkey: The bunker's public key (hex)
-        passphrase: Optional passphrase/secret for auth
-        relays: List of relay URLs
+        passphrase: Optional passphrase/secret for auth (used for Paste URI flow)
+        relays: List of relay URLs (user-specified)
 
     Returns:
         Nip46Client if connection successful, None otherwise
     """
-    # Generate temp keypair for this session
-    local_keys = Keys.generate()
+    # Load config
+    from ..config import Config
 
-    client = Nip46Client(bunker_pubkey, local_keys, relays)
+    config = Config.load()
+
+    # Load saved client keys from QR setup, or generate new ones for Paste URI
+    saved_nsec = config.get("signing.client_nsec")
+
+    if saved_nsec:
+        local_keys = Keys.parse(saved_nsec)
+        print(f"Using saved client keys from QR setup")
+    else:
+        local_keys = Keys.generate()
+        print(f"Generated new client keys (Paste URI flow)")
+
+    # Get all relays to use (user-specified + default + bunker URI relays)
+    all_relays = set()
+
+    # Add relays from bunker URI (important for Paste URI flow)
+    nip46_uri = config.get("signing.nip46_uri")
+    if nip46_uri:
+        parsed = parse_bunker_uri(nip46_uri)
+        if parsed and parsed.get("relays"):
+            for r in parsed["relays"]:
+                all_relays.add(r.rstrip("/"))
+
+    # Add user-specified relays
+    if relays:
+        for r in relays:
+            all_relays.add(r.rstrip("/"))
+
+    # Add default relays
+    for r in NIP46_RELAYS:
+        all_relays.add(r.rstrip("/"))
+
+    relay_list = list(all_relays)
+    print(f"Using {len(relay_list)} relays: {[r[:30] for r in relay_list]}")
+
+    # For QR flow (saved client keys), don't send secret - session already established
+    send_secret = passphrase
+    if saved_nsec:
+        send_secret = None  # QR flow reconnection - no secret needed
+
+    client = Nip46Client(bunker_pubkey, local_keys, relay_list)
 
     # Connect to bunker
-    connected = await client.connect(passphrase)
+    connected = await client.connect(send_secret)
     if not connected:
         print("Failed to connect to bunker")
         await client.disconnect()

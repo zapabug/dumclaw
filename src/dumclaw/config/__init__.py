@@ -112,12 +112,21 @@ class Config:
     @classmethod
     def _get_default_path(cls) -> Path:
         """Get default config path."""
-        xdg_config = os.environ.get("XDG_CONFIG_HOME")
-        if xdg_config:
-            base = Path(xdg_config)
-        else:
-            base = Path.home() / ".config"
-        return base / "dumclaw" / "config.toml"
+        classic_path = Path.home() / ".config" / "dumclaw" / "config.toml"
+        xdg_path = (
+            Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config")))
+            / "dumclaw"
+            / "config.toml"
+        )
+
+        # Prefer location with existing config
+        if classic_path.exists():
+            return classic_path
+        if xdg_path.exists():
+            return xdg_path
+
+        # No config exists - prefer classic location
+        return classic_path
 
     def _expand_paths(self):
         """Expand ~ and environment variables in paths."""
@@ -140,6 +149,33 @@ class Config:
             return result
 
         self.data = _deep_merge(self.data, DEFAULT_CONFIG)
+        self._extract_bunker_pubkey()
+
+    def _extract_bunker_pubkey(self):
+        """Extract bunker_pubkey and secret from nip46_uri for nip46 signing mode."""
+        if self.get("signing.mode") == "nip46":
+            nip46_uri = self.get("signing.nip46_uri")
+            if nip46_uri:
+                from ..network.nip46_client import parse_bunker_uri
+
+                parsed = parse_bunker_uri(nip46_uri)
+                if parsed and parsed.get("pubkey"):
+                    needs_save = False
+
+                    if not self.get("signing.bunker_pubkey"):
+                        self.set("signing.bunker_pubkey", parsed["pubkey"])
+                        needs_save = True
+
+                    if not self.get("signing.bunker_secret") and parsed.get("secret"):
+                        self.set("signing.bunker_secret", parsed["secret"])
+                        needs_save = True
+
+                    if not self.get("signing.nip46_relays") and parsed.get("relays"):
+                        self.set("signing.nip46_relays", parsed["relays"])
+                        needs_save = True
+
+                    if needs_save:
+                        self.save()
 
     def save(self, path: Optional[Path] = None):
         """Save configuration to file."""

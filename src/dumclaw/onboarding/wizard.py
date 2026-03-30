@@ -186,6 +186,7 @@ def run_wizard(name: Optional[str] = None, force: bool = False, defaults: bool =
     npub = None
     nsec = None
     bunker_uri = None
+    actual_bunker_pubkey = None
     mode = "web_only"
     relays = DEFAULT_RELAYS.copy()
 
@@ -193,28 +194,37 @@ def run_wizard(name: Optional[str] = None, force: bool = False, defaults: bool =
         # Bunker
         bunker_options = ["Paste URI", "Generate QR"]
         bunker_method = select_option("Bunker setup:", bunker_options, default=0)
+        setup = None  # Initialize for both paths
 
         if bunker_method == 0:
             # Paste URI
             print("\nPaste your bunker URI (from Bunker app):")
             bunker_uri = get_input("URI: ").strip()
 
-            # Parse URI for npub and relays
-            parsed_npub, uri_relays = parse_uri(bunker_uri)
+            # Parse URI for bunker pubkey, secret, and relays
+            from ..network.nip46_client import parse_bunker_uri
 
-            if parsed_npub:
-                npub = parsed_npub
+            parsed = parse_bunker_uri(bunker_uri)
+
+            if parsed and parsed.get("pubkey"):
+                actual_bunker_pubkey = parsed["pubkey"]
+                bunker_secret = parsed.get("secret")
+                npub = None  # Dumclaw doesn't have its own key in bunker mode
+
+                # Merge relays
+                if parsed.get("relays"):
+                    for r in parsed["relays"]:
+                        r_clean = r.rstrip("/")
+                        if r_clean not in relays:
+                            relays.append(r_clean)
+
                 print(f"\n{GREEN}Bunker configured!{RESET}")
-                print(f"Your Dumclaw npub: {npub[:20]}...")
-            else:
-                print(f"{YELLOW}Could not extract npub from URI.{RESET}")
-
-            # Merge relays: default + user relays
-            if uri_relays:
-                for r in uri_relays:
-                    if r not in relays:
-                        relays.append(r)
+                print(f"Bunker pubkey: {actual_bunker_pubkey[:20]}...")
                 print(f"Relays: {', '.join(relays)}")
+            else:
+                print(f"{YELLOW}Could not parse bunker URI.{RESET}")
+                bunker_uri = None
+                actual_bunker_pubkey = None
 
             mode = "nostr_web"
 
@@ -238,21 +248,57 @@ def run_wizard(name: Optional[str] = None, force: bool = False, defaults: bool =
                 qr.add_data(uri)
                 qr.make(fit=True)
 
-                print(f"\n{GREEN}Scan this QR with your Bunker app:{RESET}\n")
+                print(f"\n{GREEN}Scan this QR with your Bunker app:{RESET}\n", flush=True)
                 qr.print_ascii()
-                print(generate_uri_display(uri))
-                print(f"Default relays: {', '.join(relays)}\n")
+                print(generate_uri_display(uri), flush=True)
+                print(f"Default relays: {', '.join(relays)}\n", flush=True)
 
                 bunker_uri = uri
                 npub = temp_pubkey
                 mode = "nostr_web"
+                actual_bunker_pubkey = None
 
-                print(f"{YELLOW}Waiting for bunker connection...{RESET}")
-                print("(Approve the connection in your Bunker app)\n")
+                bunker_secret = None  # Initialize for QR flow
 
-                get_input(f"{GREEN}Press Enter after approving in Bunker...{RESET}")
+                print(f"{YELLOW}Waiting for bunker connection...{RESET}", flush=True)
+                print("(Approve the connection in your Bunker app)\n", flush=True)
 
-                print(f"\n{GREEN}Bunker connected!{RESET}")
+                try:
+                    import asyncio
+                    from dumclaw.config import Config
+                    from dumclaw.network.nip46_client import connect_to_bunker
+
+                    actual_bunker_pubkey = asyncio.run(setup.wait_for_connection(timeout=60))
+                    if actual_bunker_pubkey:
+                        print(f"\n{GREEN}Bunker connected!{RESET}")
+                        print(f"Bunker pubkey: {actual_bunker_pubkey[:20]}...")
+                        bunker_secret = setup.state.secret  # Capture secret from QR flow
+
+                        # Test reconnection immediately
+                        print("\nTesting reconnection...")
+                        config_test = Config.load()
+                        config_test.set("signing.bunker_pubkey", actual_bunker_pubkey)
+                        config_test.set("signing.client_nsec", setup.keys.secret_key().to_hex())
+                        config_test.save()
+
+                        async def test_and_disconnect():
+                            bunker = await connect_to_bunker(actual_bunker_pubkey, None, None)
+                            if bunker:
+                                await bunker.disconnect()
+                                return True
+                            return False
+
+                        reconnected = asyncio.run(test_and_disconnect())
+                        if reconnected:
+                            print(f"  Reconnection: {GREEN}SUCCESS{RESET}")
+                        else:
+                            print(f"  Reconnection: {YELLOW}FAILED (will retry on use){RESET}")
+                    else:
+                        print(f"\n{YELLOW}Warning: Could not verify bunker connection{RESET}")
+                except Exception as e:
+                    print(f"\n{YELLOW}Warning: Bunker connection check failed: {e}{RESET}")
+                    print("Continuing with setup anyway...")
+
                 print(f"Temporary npub: {npub[:20]}...")
 
             except Exception as e:
@@ -329,6 +375,28 @@ def run_wizard(name: Optional[str] = None, force: bool = False, defaults: bool =
     if bunker_uri:
         config.set("signing.mode", "nip46")
         config.set("signing.nip46_uri", bunker_uri)
+        config.set("signing.bunker_pubkey", None)
+        config.set("signing.bunker_secret", None)
+        config.set("signing.nip46_relays", None)
+        config.set("signing.client_nsec", None)
+        if actual_bunker_pubkey:
+            config.set("signing.bunker_pubkey", actual_bunker_pubkey)
+            print(f"  Bunker pubkey: {actual_bunker_pubkey[:16]}...")
+            if bunker_secret:
+                config.set("signing.bunker_secret", bunker_secret)
+                print("  Bunker secret: saved")
+            if relays:
+                config.set("signing.nip46_relays", relays)
+                print(f"  Relays: {', '.join(relays)}")
+            # Save client nsec from QR setup
+            if bunker_method == 1 and setup is not None:
+                client_nsec = setup.keys.secret_key().to_hex()
+                config.set("signing.client_nsec", client_nsec)
+                print("  Client keys: saved")
+        else:
+            print(
+                f"  {YELLOW}Warning: Bunker pubkey not captured - permission requests may fail{RESET}"
+            )
     else:
         config.set("signing.mode", "bot_keys")
 
