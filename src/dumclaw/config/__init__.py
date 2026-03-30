@@ -3,12 +3,13 @@ Dumclaw v2 - TOML Configuration System
 """
 
 import json
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, Optional
+
 import tomli
 import tomli_w
-from pathlib import Path
-from dataclasses import dataclass, field
-from typing import Optional, Dict, Any
-import os
 
 DEFAULT_CONFIG = {
     "agent": {
@@ -83,10 +84,10 @@ class Config:
     """
 
     config_path: Path = field(default=None)
-    data: Dict[str, Any] = field(default_factory=dict)
+    data: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
-    def load(cls, config_path: Optional[str] = None) -> "Config":
+    def load(cls, config_path: str | None = None) -> "Config":
         """Load configuration from file or create default."""
         if config_path:
             path = Path(config_path)
@@ -179,7 +180,7 @@ class Config:
                     if needs_save:
                         self.save()
 
-    def save(self, path: Optional[Path] = None):
+    def save(self, path: Path | None = None):
         """Save configuration to file."""
         save_path = path or self.config_path
         if save_path:
@@ -237,6 +238,6 @@ class Config:
             path.mkdir(parents=True, exist_ok=True)
 
 
-def load_config(config_path: Optional[str] = None) -> Config:
+def load_config(config_path: str | None = None) -> Config:
     """Convenience function to load config."""
     return Config.load(config_path)

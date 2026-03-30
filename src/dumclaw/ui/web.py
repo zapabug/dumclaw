@@ -142,7 +142,7 @@ class DumclawWeb:
             self.log("DM", f"From {sender[:16]}...")
             await self._process_dm_message(sender, decrypted)
 
-        except Exception as e:
+        except Exception:
             pass
 
     def _is_sender_allowed(self, sender_hex: str) -> bool:
@@ -961,7 +961,7 @@ class DumclawWeb:
         from dumclaw.config import Config
         from dumclaw.skills import (
             execute_skill,
-            get_tools_definition,
+            get_tools_functions,
             initialize_skills,
         )
 
@@ -970,7 +970,7 @@ class DumclawWeb:
         model = config.get(f"llm.model_{tier}") or config.get("llm.model", "granite4:1b")
 
         initialize_skills()
-        tools = get_tools_definition()
+        tools = get_tools_functions()
 
         llm_client = None
         is_custom_endpoint = False
@@ -1071,13 +1071,13 @@ class DumclawWeb:
 
     def _get_system_prompt(self) -> str:
         """Get system prompt based on tier."""
-        from dumclaw.skills import get_tools_definition, initialize_skills
+        from dumclaw.skills import get_tools_functions, initialize_skills
 
         initialize_skills()
-        tools = get_tools_definition()
+        tool_funcs = get_tools_functions()
         tool_list = (
-            "\n".join([f"- {t['function']['name']}: {t['function']['description']}" for t in tools])
-            if tools
+            "\n".join([f"- {f.__name__}: {f.__doc__ or 'No description'}" for f in tool_funcs])
+            if tool_funcs
             else "(no tools available)"
         )
 
@@ -1389,8 +1389,6 @@ Privacy shield is active.""",
 
     async def _test_relay_connection(self, url: str) -> dict:
         """Test if a relay can be connected to using websocat."""
-        import asyncio
-        import subprocess
 
         url = url.rstrip("/")
         try:
@@ -1405,7 +1403,7 @@ Privacy shield is active.""",
             )
             try:
                 await asyncio.wait_for(proc.communicate(input=b"", timeout=5), timeout=5)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 proc.kill()
                 return {"success": True}
             if proc.returncode is None:
@@ -2818,8 +2816,8 @@ Privacy shield is active.""",
         function formatRelayName(url) {{
             let name = url.replace('wss://', '').replace('ws://', '');
             name = name.replace(/\brelay[-.]*/gi, '');
-            name = name.replace(/^www\./, '');
-            return name.replace(/\/$/, '').replace(/\.$/, '');
+            name = name.replace(/^www\\./, '');
+            return name.replace(/\\/$/, '').replace(/\\.$/, '');
         }}
         
         // WebSocket connection
@@ -4045,7 +4043,6 @@ Privacy shield is active.""",
 
     def run(self):
         """Run the web server."""
-        import asyncio
 
         from dumclaw.network.relay_manager import start_relay_manager, stop_relay_manager
 

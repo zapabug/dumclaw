@@ -8,7 +8,7 @@ Subscribes to kind 4 DMs and filters by sender authorization.
 import asyncio
 import json
 import time
-from typing import Callable
+from collections.abc import Callable
 
 from ..config import Config
 

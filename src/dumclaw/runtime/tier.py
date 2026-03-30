@@ -29,7 +29,7 @@ class ModelDetector:
 
     def detect(self, model_name: str) -> ModelInfo:
         model_lower = model_name.lower()
-        
+
         if any(m in model_lower for m in self.REASONING_MODELS):
             tier = ModelTier.REASONING
         elif any(m in model_lower for m in self.EMBEDDING_MODELS):
@@ -38,7 +38,7 @@ class ModelDetector:
             tier = ModelTier.FAST
         else:
             tier = ModelTier.UNKNOWN
-        
+
         return ModelInfo(
             name=model_name,
             tier=tier,
@@ -48,7 +48,7 @@ class ModelDetector:
     def format_detection_result(self, tier: ModelTier) -> str:
         return {
             ModelTier.REASONING: "Deep Thinker",
-            ModelTier.FAST: "Quick Runner", 
+            ModelTier.FAST: "Quick Runner",
             ModelTier.EMBEDDING: "Memory Keeper",
             ModelTier.UNKNOWN: "Flexible Worker",
         }[tier]

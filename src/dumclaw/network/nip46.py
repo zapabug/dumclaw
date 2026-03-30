@@ -7,7 +7,7 @@ from ..llm.ollama import OllamaClient
 class Nip46Signer:
     def __init__(self, keypair, bunker_uri: str):
         from .keys import NostrKeypair
-        
+
         self._keypair: NostrKeypair = keypair
         self._bunker_uri = bunker_uri
         self._encryption_key: bytes | None = None

@@ -66,6 +66,7 @@ class SetAdminSkill(BaseSkill):
 
         config = Config.load()
         signing_mode = config.get("signing.mode", "bot_keys")
+        amber_approved = False
 
         if signing_mode == "nip46":
             bunker_pubkey = config.get("signing.bunker_pubkey")
@@ -75,7 +76,7 @@ class SetAdminSkill(BaseSkill):
             if bunker_pubkey:
                 from ..network.nip46_client import connect_to_bunker
 
-                print(f"[SetAdmin] Connecting to bunker for Amber approval...")
+                print("[SetAdmin] Connecting to bunker for Amber approval...")
                 bunker = await connect_to_bunker(bunker_pubkey, bunker_secret, relays)
 
                 if not bunker:
@@ -85,9 +86,9 @@ class SetAdminSkill(BaseSkill):
                         error="bunker_unreachable",
                     )
 
-                print(f"[SetAdmin] Requesting Amber signature for admin npub...")
-                import time
+                print("[SetAdmin] Requesting Amber signature for admin npub...")
                 import json
+                import time
 
                 event_data = {
                     "kind": 0,
@@ -111,12 +112,22 @@ class SetAdminSkill(BaseSkill):
                 for tag in tags:
                     if tag[0] == "admin" and len(tag) > 1:
                         npub = tag[1]
+                        amber_approved = True
                         break
 
                 print(f"[SetAdmin] Amber approved! Setting admin: {npub[:20]}...")
+            else:
+                return SkillResult(
+                    success=False,
+                    message="NIP-46 mode but no bunker configured.",
+                    error="no_bunker",
+                )
+        else:
+            amber_approved = True
 
-        config.set("security.admin_npub", npub)
-        config.save()
+        if amber_approved:
+            config.set("security.admin_npub", npub)
+            config.save()
 
         return SkillResult(
             success=True,

@@ -4,12 +4,11 @@ LLM Provider Detection and Model Recommendation.
 Detects available LLM providers and recommends models based on system resources.
 """
 
-import subprocess
-import shutil
 import os
+import shutil
+import subprocess
 from dataclasses import dataclass
 from enum import Enum
-from typing import Optional
 
 
 class Provider(Enum):
@@ -39,17 +38,17 @@ class ModelRecommendation:
 def get_system_info() -> SystemInfo:
     """Get system resource information."""
     import psutil
-    
+
     ram = psutil.virtual_memory()
     ram_gb = ram.total / (1024 ** 3)
-    
+
     vram_gb = check_nvidia_smi()
     if vram_gb == 0:
         vram_gb = check_amd_smi()
-    
+
     import platform
     os_name = platform.system().lower()
-    
+
     return SystemInfo(
         ram_gb=round(ram_gb, 1),
         vram_gb=round(vram_gb, 1),
@@ -71,20 +70,20 @@ def check_nvidia_smi() -> float:
         return round(vram_gb, 1)
     except Exception:
         pass
-    
+
     # Fallback to nvidia-smi
     import shutil
-    
+
     nvidia_smi = shutil.which("nvidia-smi")
     if not nvidia_smi:
         for path in ["/usr/bin/nvidia-smi", "/usr/local/bin/nvidia-smi"]:
             if os.path.exists(path):
                 nvidia_smi = path
                 break
-    
+
     if not nvidia_smi:
         return 0.0
-    
+
     try:
         result = subprocess.run(
             [nvidia_smi, "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
@@ -175,7 +174,7 @@ def recommend_models(system: SystemInfo) -> list[ModelRecommendation]:
     Returns models appropriate for the system's RAM/VRAM.
     """
     recommendations = []
-    
+
     if system.vram_gb >= 24:
         recommendations.extend([
             ModelRecommendation(
@@ -187,13 +186,13 @@ def recommend_models(system: SystemInfo) -> list[ModelRecommendation]:
             ),
             ModelRecommendation(
                 name="qwen2.5:72b",
-                size="72B", 
+                size="72B",
                 min_ram_gb=48,
                 description="Excellent reasoning, bilingual",
                 recommended=False,
             ),
         ])
-    
+
     if system.ram_gb >= 16 or system.vram_gb >= 8:
         recommendations.extend([
             ModelRecommendation(
@@ -218,7 +217,7 @@ def recommend_models(system: SystemInfo) -> list[ModelRecommendation]:
                 recommended=False,
             ),
         ])
-    
+
     if system.ram_gb >= 8:
         recommendations.extend([
             ModelRecommendation(
@@ -236,7 +235,7 @@ def recommend_models(system: SystemInfo) -> list[ModelRecommendation]:
                 recommended=False,
             ),
         ])
-    
+
     if system.ram_gb >= 4:
         recommendations.append(
             ModelRecommendation(
@@ -247,7 +246,7 @@ def recommend_models(system: SystemInfo) -> list[ModelRecommendation]:
                 recommended=True,
             )
         )
-    
+
     return recommendations
 
 

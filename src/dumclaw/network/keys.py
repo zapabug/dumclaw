@@ -39,6 +39,6 @@ class NostrKeypair:
 
     @classmethod
     def load(cls, path: str) -> "NostrKeypair":
-        with open(path, "r") as f:
+        with open(path) as f:
             nsec = f.read().strip()
         return cls.from_nsec(nsec)

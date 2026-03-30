@@ -60,6 +60,7 @@ class CustomLLMClient:
         model: str,
         messages: list[dict[str, str]],
         stream: bool = False,
+        tools: list[Any] | None = None,
     ) -> dict[str, Any]:
         """
         Send a chat message and get a response.
@@ -68,19 +69,24 @@ class CustomLLMClient:
             model: Model name (e.g., 'gpt-4', 'llama3.1')
             messages: List of message dicts with 'role' and 'content'
             stream: Enable streaming responses
+            tools: List of tool definitions (OpenAI format)
 
         Returns:
             Response dict with 'message' containing 'content'.
         """
         try:
+            payload: dict[str, Any] = {
+                "model": model,
+                "messages": messages,
+                "stream": stream,
+            }
+            if tools:
+                payload["tools"] = tools
+
             response = requests.post(
                 f"{self.endpoint}/chat/completions",
                 headers=self._headers,
-                json={
-                    "model": model,
-                    "messages": messages,
-                    "stream": stream,
-                },
+                json=payload,
                 timeout=60,
             )
 
@@ -93,6 +99,7 @@ class CustomLLMClient:
                     },
                     "model": data.get("model", model),
                     "usage": data.get("usage", {}),
+                    "tool_calls": data["choices"][0]["message"].get("tool_calls", []),
                 }
             else:
                 error_msg = response.text

@@ -5,25 +5,25 @@ Handles the QR code setup flow for connecting to a NIP-46 bunker.
 """
 
 import asyncio
+import base64
 import json
 import os
-import base64
 import time
-from pathlib import Path
-from typing import Optional, Callable
+from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 try:
     from nostr_sdk import (
-        Keys,
-        SecretKey,
-        PublicKey,
         EventBuilder,
+        Keys,
         Kind,
-        Tag,
-        nip44_encrypt,
-        nip44_decrypt,
         Nip44Version,
+        PublicKey,
+        SecretKey,
+        Tag,
+        nip44_decrypt,
+        nip44_encrypt,
     )
 
     NOSTR_SDK_AVAILABLE = True
@@ -37,10 +37,10 @@ class SetupState:
 
     secret: str = ""
     client_pubkey: str = ""
-    bunker_pubkey: Optional[str] = None
+    bunker_pubkey: str | None = None
     relays: list = None
     status: str = "pending"  # pending, waiting, connected, error
-    error: Optional[str] = None
+    error: str | None = None
 
     def __post_init__(self):
         if self.relays is None:
@@ -63,13 +63,13 @@ class SetupFlow:
     5. Dumclaw calls setup_key_in_bunker()
     """
 
-    def __init__(self, state_dir: Optional[Path] = None):
+    def __init__(self, state_dir: Path | None = None):
         self.state_dir = state_dir or Path.home() / ".dumclaw"
         self.state_file = self.state_dir / "setup_state.json"
-        self.keys: Optional[Keys] = None
-        self.state: Optional[SetupState] = None
+        self.keys: Keys | None = None
+        self.state: SetupState | None = None
         self._listeners: list = []
-        self._connection_task: Optional[asyncio.Task] = None
+        self._connection_task: asyncio.Task | None = None
 
     def generate_qr_data(self, relays: list | None = None) -> dict:
         """
@@ -181,7 +181,7 @@ class SetupFlow:
             return False
 
     async def wait_for_connection(
-        self, timeout: int = 120, progress_callback: Optional[Callable] = None
+        self, timeout: int = 120, progress_callback: Callable | None = None
     ) -> str:
         """
         Wait for bunker to connect.
@@ -201,7 +201,7 @@ class SetupFlow:
 
         client_pk = self.state.client_pubkey
 
-        async def try_relay(relay: str) -> Optional[str]:
+        async def try_relay(relay: str) -> str | None:
             try:
                 import websockets
 
@@ -231,7 +231,7 @@ class SetupFlow:
                             if data[0] == "EOSE" and data[1] == sub_id:
                                 eose_received = True
                                 break
-                        except asyncio.TimeoutError:
+                        except TimeoutError:
                             break
 
                     print(f"[QR Setup] Subscribed on {relay}, EOSE: {eose_received}", flush=True)
@@ -287,13 +287,138 @@ class SetupFlow:
                                     if result == "ack" or (
                                         isinstance(result, str) and result.endswith(", ")
                                     ):
-                                        # Connection successful!
-                                        await ws.close()
-                                        self.state.bunker_pubkey = bunker_pk
-                                        self.state.status = "connected"
-                                        self._save_state()
-                                        print(f"[QR Setup] Bunker connected!")
-                                        return bunker_pk
+                                        # Got initial ack - now require Amber signature for confirmation
+                                        print(
+                                            "[QR Setup] Connection ack received, waiting for Amber signature...",
+                                            flush=True,
+                                        )
+                                        print(
+                                            "[QR Setup] Check Amber to confirm Dumclaw connection!",
+                                            flush=True,
+                                        )
+
+                                        # Extract secret if provided
+                                        if isinstance(result, str) and result.endswith(", "):
+                                            self.state.secret = result[:-2]
+                                            print("[QR Setup] Got bunker secret")
+
+                                        # Now request Amber signature for connection confirmation
+                                        await asyncio.sleep(0.3)
+
+                                        # Subscribe for signed event response
+                                        confirm_sub_id = f"confirm_{int(time.time())}"
+                                        await ws.send(
+                                            json.dumps(
+                                                [
+                                                    "REQ",
+                                                    confirm_sub_id,
+                                                    {
+                                                        "kinds": [24133],
+                                                        "#p": [client_pk],
+                                                        "since": int(time.time()) - 5,
+                                                    },
+                                                ]
+                                            )
+                                        )
+                                        await asyncio.sleep(0.2)
+
+                                        # Send sign_event request for kind 0 (connection confirmation)
+                                        event_data = json.dumps(
+                                            {
+                                                "kind": 0,
+                                                "content": json.dumps(
+                                                    {"app": "Dumclaw", "action": "connect"}
+                                                ),
+                                                "tags": [["connect", bunker_pk]],
+                                                "created_at": int(time.time()),
+                                            }
+                                        )
+                                        sign_req_id = f"sign_{int(time.time() * 1000)}"
+                                        sign_request = {
+                                            "id": sign_req_id,
+                                            "method": "sign_event",
+                                            "params": [event_data],
+                                        }
+                                        encrypted_sign = nip44_encrypt(
+                                            sk,
+                                            PublicKey.parse(bunker_pk),
+                                            json.dumps(sign_request),
+                                            Nip44Version.V2,
+                                        )
+                                        sign_builder = EventBuilder(Kind(24133), encrypted_sign)
+                                        sign_builder = sign_builder.tags(
+                                            [Tag.parse(["p", bunker_pk])]
+                                        )
+                                        sign_event = sign_builder.build(
+                                            self.keys.public_key()
+                                        ).sign_with_keys(self.keys)
+                                        sign_event_json = json.loads(sign_event.as_json())
+                                        await ws.send(json.dumps(["EVENT", sign_event_json]))
+                                        print(
+                                            "[QR Setup] Waiting for Amber signature...", flush=True
+                                        )
+
+                                        # Wait for signed event from Amber
+                                        confirm_start = time.time()
+                                        while time.time() - confirm_start < 60:
+                                            try:
+                                                confirm_msg = await asyncio.wait_for(
+                                                    ws.recv(), timeout=5
+                                                )
+                                                confirm_data = json.loads(confirm_msg)
+
+                                                if (
+                                                    confirm_data[0] == "EVENT"
+                                                    and len(confirm_data) > 2
+                                                ):
+                                                    if confirm_data[2]["pubkey"] == bunker_pk:
+                                                        try:
+                                                            confirm_decrypted = nip44_decrypt(
+                                                                sk,
+                                                                PublicKey.parse(bunker_pk),
+                                                                confirm_data[2]["content"],
+                                                            )
+                                                            confirm_response = json.loads(
+                                                                confirm_decrypted
+                                                            )
+
+                                                            if confirm_response.get("result"):
+                                                                # Got signed event!
+                                                                signed_event = json.loads(
+                                                                    confirm_response["result"]
+                                                                )
+                                                                print(
+                                                                    "[QR Setup] ✓ Amber signature received!",
+                                                                    flush=True,
+                                                                )
+
+                                                                await ws.close()
+                                                                self.state.bunker_pubkey = bunker_pk
+                                                                self.state.status = "connected"
+                                                                self._save_state()
+                                                                print(
+                                                                    "[QR Setup] Connection confirmed!"
+                                                                )
+                                                                return bunker_pk
+                                                            elif confirm_response.get("error"):
+                                                                print(
+                                                                    f"[QR Setup] Amber denied: {confirm_response.get('error')}",
+                                                                    flush=True,
+                                                                )
+                                                        except Exception:
+                                                            pass
+                                            except TimeoutError:
+                                                if int(time.time() - confirm_start) % 10 == 0:
+                                                    print(
+                                                        f"[QR Setup] Waiting for Amber... ({int(time.time() - confirm_start)}s)",
+                                                        flush=True,
+                                                    )
+
+                                        print(
+                                            "[QR Setup] Timeout waiting for Amber signature",
+                                            flush=True,
+                                        )
+                                        return None
                                     elif response.get("error"):
                                         if progress_callback:
                                             progress_callback(
@@ -304,7 +429,7 @@ class SetupFlow:
                                 except Exception as e:
                                     print(f"[QR Setup] Decrypt failed: {e}")
 
-                        except asyncio.TimeoutError:
+                        except TimeoutError:
                             continue
 
                     print(
@@ -339,7 +464,7 @@ class SetupFlow:
             result = task.result()
             if result and isinstance(result, str):
                 if progress_callback:
-                    progress_callback("connected", f"Connected to bunker!")
+                    progress_callback("connected", "Connected to bunker!")
                 return result
 
         raise TimeoutError("Connection timeout - did you scan with Bunker?")
@@ -348,17 +473,17 @@ class SetupFlow:
         """Check if we have an active connection."""
         return self.state is not None and self.state.status == "connected"
 
-    def get_bunker_pubkey(self) -> Optional[str]:
+    def get_bunker_pubkey(self) -> str | None:
         """Get the connected bunker pubkey."""
         if self.state:
             return self.state.bunker_pubkey
         return None
 
-    def get_client_keys(self) -> Optional[Keys]:
+    def get_client_keys(self) -> Keys | None:
         """Get the client keys (for signing requests to bunker)."""
         return self.keys
 
-    async def get_dumclaw_pubkey(self, timeout: float = 15) -> Optional[str]:
+    async def get_dumclaw_pubkey(self, timeout: float = 15) -> str | None:
         """
         Get Dumclaw's actual pubkey from bunker after connection.
 
@@ -381,7 +506,7 @@ class SetupFlow:
         client_pk = self.keys.public_key().to_hex()
         bunker_pk = self.state.bunker_pubkey
 
-        async def try_relay(relay: str) -> Optional[str]:
+        async def try_relay(relay: str) -> str | None:
             try:
                 relay_url = relay.rstrip("/")
                 async with websockets.connect(relay_url, ping_interval=None) as ws:
@@ -408,7 +533,7 @@ class SetupFlow:
                             if data[0] == "EOSE" and data[1] == sub_id:
                                 eose_received = True
                                 break
-                        except asyncio.TimeoutError:
+                        except TimeoutError:
                             break
 
                     print(
@@ -464,7 +589,7 @@ class SetupFlow:
                                 except Exception as e:
                                     print(f"[QR Setup] Decrypt failed: {e}")
 
-                        except asyncio.TimeoutError:
+                        except TimeoutError:
                             continue
 
                     print(f"[QR Setup] Timeout waiting for pubkey on {relay}")

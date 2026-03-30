@@ -5,6 +5,7 @@ Skills are LLM-accessible functions that can perform actions
 like sending DMs, searching memories, etc.
 """
 
+import asyncio
 from typing import Any
 
 from .base import BaseSkill, SkillResult
@@ -12,6 +13,8 @@ from .dm import DMSkill, get_dm_skill
 from .set_admin import SetAdminSkill, get_set_admin_skill
 
 SKILLS_REGISTRY: dict[str, BaseSkill] = {}
+
+_TOOL_FUNCTIONS: dict[str, Any] = {}
 
 
 def register_skill(skill: BaseSkill):
@@ -46,10 +49,64 @@ async def execute_skill(name: str, **kwargs) -> SkillResult:
     return await skill.execute(**kwargs)
 
 
+def _create_tool_function(skill: BaseSkill):
+    """Create a Python function wrapper for a skill with proper signatures."""
+    import inspect
+
+    skill_name = skill.name
+    params = skill.get_parameters()
+
+    def tool_function(**kwargs):
+        """Tool function wrapper for async skill."""
+        return asyncio.run(execute_skill(skill_name, **kwargs))
+
+    tool_function.__name__ = skill_name
+    tool_function.__doc__ = skill.description
+
+    sig_params = []
+    for param_name, param_info in params.items():
+        annotation = param_info.get("type", "str")
+        if annotation == "integer":
+            annotation = int
+        elif annotation in ("number", "float"):
+            annotation = float
+        elif annotation == "boolean":
+            annotation = bool
+        else:
+            annotation = str
+        sig_params.append(
+            inspect.Parameter(param_name, inspect.Parameter.KEYWORD_ONLY, annotation=annotation)
+        )
+
+    tool_function.__signature__ = inspect.Signature(sig_params)
+
+    return tool_function
+
+
+def get_tools_functions() -> list[Any]:
+    """Get Python functions for Ollama tool calling (2024-2026 approach).
+
+    Pass these directly to Ollama's chat() tools parameter instead of dicts.
+    """
+    global _TOOL_FUNCTIONS
+
+    if _TOOL_FUNCTIONS:
+        return list(_TOOL_FUNCTIONS.values())
+
+    functions = []
+    for skill in SKILLS_REGISTRY.values():
+        func = _create_tool_function(skill)
+        _TOOL_FUNCTIONS[skill.name] = func
+        functions.append(func)
+
+    return functions
+
+
 def initialize_skills():
     """Initialize all built-in skills."""
     register_skill(get_dm_skill())
     register_skill(get_set_admin_skill())
+    get_tools_functions()
 
 
 __all__ = [
@@ -63,6 +120,7 @@ __all__ = [
     "get_skill",
     "get_all_skills",
     "get_tools_definition",
+    "get_tools_functions",
     "execute_skill",
     "initialize_skills",
 ]
