@@ -106,6 +106,7 @@ class OllamaClient:
         model: str,
         messages: list[dict[str, str]],
         stream: bool = False,
+        tools: list[dict] | None = None,
     ) -> dict[str, Any]:
         """
         Send a chat message and get a response.
@@ -114,17 +115,22 @@ class OllamaClient:
             model: Model name (e.g., 'granite4:1b')
             messages: List of message dicts with 'role' and 'content'
             stream: Enable streaming responses (not yet implemented)
+            tools: Optional list of tool definitions for function calling
 
         Returns:
-            Response dict with 'message' containing 'content'.
+            ChatResponse with 'message' containing 'content' and 'tool_calls' if applicable.
         """
         client = self._get_client()
         try:
-            response = client.chat(
-                model=model,
-                messages=messages,
-                stream=stream,
-            )
+            kwargs = {
+                "model": model,
+                "messages": messages,
+                "stream": stream,
+            }
+            if tools:
+                kwargs["tools"] = tools
+
+            response = client.chat(**kwargs)
             return response
         except Exception as e:
             print(f"Error calling Ollama: {e}")
@@ -144,7 +150,10 @@ class OllamaClient:
         client = self._get_client()
         try:
             response = client.embed(model=model, input=input)
-            return response.get("embeddings", [])
+            if isinstance(input, list):
+                return response.embeddings
+            else:
+                return [response.embeddings[0]] if response.embeddings else []
         except Exception as e:
             print(f"Error generating embeddings: {e}")
             raise

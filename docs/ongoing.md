@@ -1,88 +1,77 @@
-# Dumclaw v2 - Implementation Plan
+# Ongoing Tasks
 
-> **Status**: IN PROGRESS  
-> **Last Updated**: 2026-03-28
+## In Progress
 
----
+## Todo
 
-## Day 1: Network Layer
+## Blocked
 
-### `network/keys.py`
-- `NostrKeypair` class using `nostr_sdk.Keys`
-- `generate()`, `from_nsec()`, `npub`, `nsec` properties
+## Done
 
-### `network/nip46.py`
-- `Nip46Signer` class for bunker support
-- `connect_uri()`, `get_public_key()`, `sign_event()`
-- `get_encryption_key()`, `set_encryption_key()`
-- `save()`, `load()` for connection state
-
----
-
-## Day 2: Runtime Layer
-
-### `runtime/tier.py`
-- `ModelDetector` class
-- `detect()` → model name + tier
-- `format_detection_result()`
-
-### `runtime/agent.py`
-- `DumclawAgent` class
-- `__init__(config)`, `chat(message) → str`
-- Wires: LLM + memory + Nostr (optional)
-
----
-
-## Day 3: Memory Layer (3-Layer + Encryption)
-
-### `memory/embedding.py`
-- `get_embedder()` → singleton
-- `embed(text)`, `embed_batch(texts)`
-
-### `memory/database.py`
-- SQLite 3-layer schema:
-  1. `interactions` - raw user/agent messages
-  2. `embeddings` - vector storage
-  3. `wisdom` - extracted facts
-- `add_interaction()`, `search()`, `get_memories_for_context()`
-
-### `memory/encrypted_store.py`
-- `EncryptedMemoryStore` class
-- AES-256-GCM encryption
-- Key from bunker or local `.key` file
-- `store()`, `retrieve()`, `search_memories()`
-
----
-
-## Day 4: Wiring
-
-### Fix `wizard.py`
-- 3-step flow: Name → Persona → Nostr
-- Create agent after config save
-
-### Fix `main.py`
-- All imports from correct modules
-- `dumclaw start`, `dumclaw web`, `dumclaw memory`
-
-### Update `build.md`
-- Source of truth - accurate status
-
----
-
-## Acceptance Criteria
-
-- [ ] `dumclaw init` → wizard runs → agent created
-- [ ] `dumclaw web` → UI loads → chat works
-- [ ] `dumclaw memory stats` → shows count
-- [ ] Memories encrypted (bunker or local key)
-- [ ] `dumclaw signer connect` → bunker flow works
-
----
-
-## Dependencies
-
-```
-nostr-sdk>=0.44.0  # Already in pyproject.toml
-ollama>=0.6.0      # Already added
-cryptography        # For AES-256-GCM
-```
+- Chat with Ollama SDK fixed (ChatResponse object handling)
+- Model/npub display reads from config directly
+- Relay loading from config instead of hardcoded
+- Direct Ollama fallback when no agent
+- UI cleanup: removed bunker button, renamed NIP-46→BUNKER tab
+- Memory search inline in conversation panel header
+- Chat input inside conversation panel
+- Messages newest-first with proper alignment
+- Relay panel card-style matching System Monitor
+- Removed all "Gerald" references
+- Memory search wired up and tested:
+  - Fixed OllamaClient.embed() to use correct API (client.embed not client.embeddings)
+  - Fixed parameter order in embed calls (model, text)
+  - Fixed embed() to be sync not async
+  - Fixed EncryptedMemoryStore to return (dict, float) tuples for search results
+- Custom endpoint integration (PRO tier):
+  - Created `src/dumclaw/llm/custom.py` with CustomLLMClient
+  - OpenAI-compatible API support for cloud endpoints
+  - Wired into `_process_message()` for PRO tier
+  - Wired into `_get_models_json()` to list custom endpoint models
+  - Exports via `llm/__init__.py`
+- Settings modal tabs completed:
+  - Added `/api/filters/settings` GET/POST endpoints
+  - Added `/api/privacy/settings` GET/POST endpoints
+  - Added `/api/skills/list` and `/api/skills/toggle` endpoints
+  - Filters tab: checkboxes save to config on change
+  - Privacy tab: toggles save to config on click
+  - Skills tab: dynamically loads from API
+- Bunker connection flow wired up:
+  - Added "Connect Bunker" button to BUNKER tab in settings modal
+  - Added `openSetupModal()` function
+  - Added `loadBunkerStatus()` to show connection status
+  - Button triggers QR code flow via `startSetup()`
+- Memory encryption verified:
+  - AES-256-GCM encryption working
+  - Key file `.dumclaw/.key` generated (32 bytes)
+  - Encryption/decryption round-trip tested
+- NIP-46 DM functionality (Bunker.md compliant):
+  - Created `src/dumclaw/network/nip46_client.py` with Nip46Client class
+  - Uses NIP-44 for request encryption (not NIP-04)
+  - Correct handshake flow:
+    1. Generate temp keypair
+    2. Connect with params = [temp_pubkey] (no secret for QR flow)
+    3. Wait for response.result === "ack"
+    4. Call get_public_key with empty params []
+    5. Response.result contains actual user pubkey (not passphrase pubkey)
+  - send_dm() uses user_pubkey for sending DMs
+  - Added `/api/dm` endpoint in web UI
+  - Exports via `network/__init__.py`
+- Skills wired to LLM:
+  - Updated `_process_message()` to load and pass tools
+  - Added tool call handling loop (execute_skill, loop until no more calls)
+  - Updated system prompts to list available tools
+  - DMSkill (`send_dm`) now exposed to LLM
+- Fixed Ollama tool calling:
+  - Tool calls are in `response.message.tool_calls`, not `response.tool_calls`
+  - Tool response uses `tool_name` instead of `tool_call_id`
+  - Updated both `web.py` and `agent.py`
+  - Updated `docs/ollama.md` with correct format
+- System prompts now require "Done!" confirmation after tool execution
+- Fixed asyncio.run() error in DMSkill (_resolve_recipient now async)
+- Fixed import error in contacts.py (changed `from ..config` to `from dumclaw.config`)
+- Added set_admin_npub skill for configuring admin via chat
+- DMSkill now requires admin_npub (asks user if not set)
+- DMs can only be sent to follows (contacts from Kind 3)
+- All Nostr actions confirmed with "Done!" and hints
+- Updated system prompts with NOSTR RULES section

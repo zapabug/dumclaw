@@ -82,6 +82,7 @@ src/dumclaw/
 ├── llm/
 │   ├── __init__.py        # Module exports ✅
 │   ├── ollama.py          # OllamaClient (lazy import) ✅
+│   ├── custom.py          # CustomLLMClient (OpenAI-compatible) ✅
 │   └── provider.py        # LLM detection + GPU monitoring ✅
 │
 ├── memory/
@@ -93,7 +94,8 @@ src/dumclaw/
 ├── network/
 │   ├── __init__.py
 │   ├── keys.py            # NostrKeypair ✅
-│   └── nip46.py          # Nip46Signer ✅
+│   ├── nip46.py          # Nip46Signer (old) ⚠️
+│   └── nip46_client.py    # Nip46Client ✅ (Bunker.md compliant)
 │
 ├── ui/
 │   └── web.py            # Web UI (npub toggle, VRAM graph) ✅
@@ -132,6 +134,26 @@ response = client.chat(
 
 embeddings = client.embed('nomic-embed-text', 'Hello')
 ```
+
+### CustomLLMClient (`llm/custom.py`) ✅
+
+OpenAI-compatible API client for PRO tier cloud endpoints:
+```python
+from dumclaw.llm import CustomLLMClient
+
+client = CustomLLMClient(
+    endpoint='https://api.routstr.io',
+    api_key='sk-...'
+)
+
+models = client.list_models()
+response = client.chat(
+    model='llama3.1',
+    messages=[{'role': 'user', 'content': 'Hello'}]
+)
+```
+
+Used automatically in PRO tier when `cloud.enabled = true` and `cloud.endpoint` is set.
 
 ### LLM Provider Detection (`llm/provider.py`) ✅
 
@@ -183,13 +205,46 @@ SQLite storage with semantic search:
 db.get_memories_for_context(query)  # Returns formatted memories
 ```
 
+### Nip46Client (`network/nip46_client.py`) ✅
+
+NIP-46 bunker client for remote signing (Bunker.md compliant):
+```python
+from dumclaw.network import connect_to_bunker
+
+# Connect to bunker and get client
+client = await connect_to_bunker(
+    bunker_pubkey="hex_pubkey",
+    passphrase="optional_secret"
+)
+
+# Send DM via bunker
+await client.send_dm("npub_recipient", "Hello!")
+
+# Get user pubkey from bunker
+user_pk = client.user_pubkey
+```
+
+**Flow:**
+1. Generate temp keypair
+2. Send `connect` with params=[temp_pubkey] (no secret for QR flow)
+3. Wait for `result === "ack"`
+4. Send `get_public_key` with empty params
+5. Response contains actual user pubkey (not passphrase)
+6. Use user pubkey for signing DMs
+
+**Key Methods:**
+- `connect()` - Establish connection to bunker
+- `get_public_key()` - Get user's actual pubkey
+- `send_dm()` - Send encrypted DM via bunker
+- `sign_event()` - Request event signing
+
 ---
 
 ## Config Schema
 
 ```toml
 [agent]
-name = "Gerald"
+name = "Dumclaw"
 npub = null
 nsec = null
 persona = "grumpy"
@@ -283,11 +338,11 @@ response = chat(model='granite4', messages=messages, tools=tools)
 
 ### Panels
 - System Monitor - RAM/CPU graph
-- Relay Status
-- System Overview
+- Relay Status - loads from config relays
+- System Overview - Model dropdown, Memory, Skills, Npub
 - Tier Slider - DUM/AGENT/PRO
-- Conversation (with LLM chat)
-- Settings Modal (Cloud, NIP-46, Security, Privacy, Skills tabs)
+- Conversation - Messages + inline memory search + chat input
+- Cron Jobs - Scheduled tasks
 
 ### Chat Processing
 
@@ -299,11 +354,27 @@ result = llm_client.chat(model=model, messages=[...])
 response = result.message.content  # Note: SDK returns ChatResponse object
 ```
 
+### Conversation Layout
+- Header: "CONVERSATION" + inline memory search bar
+- Messages: User (left), Assistant (right), new messages on top
+- Input: Text field + SEND button at bottom
+
 ### Cloud Settings
 
 - **Default Provider:** Routstr (Nostr-first decentralized AI)
 - **Endpoints:** Routstr, OpenRouter, Groq, Custom
 - **PRO Tier:** Can access cloud models if enabled
+
+### Settings Modal API Endpoints
+
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/api/filters/settings` | GET | Get filters (kind_1, kind_4, kind_1059) |
+| `/api/filters/settings` | POST | Save filters settings |
+| `/api/privacy/settings` | GET | Get privacy (shield, escalation) |
+| `/api/privacy/settings` | POST | Save privacy settings |
+| `/api/skills/list` | GET | List available skills |
+| `/api/skills/toggle` | POST | Toggle skill on/off |
 
 ### Tier System
 
@@ -314,6 +385,9 @@ response = result.message.content  # Note: SDK returns ChatResponse object
 | PRO | ✅ | ✅ (if toggled) | ✅ (if enabled) |
 
 Models are saved per tier (`model_dum`, `model_agent`, `model_pro`).
+
+### Relay Configuration
+Relays are loaded from config (`network.relays`) on startup. If not configured, defaults to `wss://relay.snort.social`.
 
 ### Setup Flow
 

@@ -171,7 +171,7 @@ def run_wizard(name: Optional[str] = None, force: bool = False, defaults: bool =
         personas = [
             "Professional - Helpful, clear, efficient",
             "Friendly - Warm, conversational, approachable",
-            "Grumpy (Gerald style) - Blunt, no-nonsense, witty",
+            "Grumpy - Blunt, no-nonsense, witty",
         ]
         persona_idx = select_option("Choose a persona:", personas, default=0)
         persona_map = {0: "professional", 1: "friendly", 2: "grumpy"}

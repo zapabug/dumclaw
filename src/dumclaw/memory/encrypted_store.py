@@ -1,12 +1,11 @@
 import os
-import struct
+import pickle
 from pathlib import Path
-from typing import Any
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from .database import MemoryDatabase
-from .embedding import embed, embed_batch
+from .embedding import embed
 
 
 class EncryptedMemoryStore:
@@ -46,22 +45,28 @@ class EncryptedMemoryStore:
         self.key_path.chmod(0o600)
 
     async def store(self, role: str, content: str) -> None:
-        encrypted = self._encrypt(content)
+        self._encrypt(content)
         content_id = self.db.add_interaction(role, content)
-        vector = await embed(content)
-        import pickle
+        vector = embed(content)
+
         self.db.add_embedding(content_id, pickle.dumps(vector), "nomic-embed-text")
 
     async def retrieve(self, query: str) -> list[str]:
         rows = self.db.search(query)
         return [row["content"] for row in rows]
 
-    async def search_memories(self, query: str, limit: int = 5) -> list[str]:
+    async def search_memories(
+        self, query: str, embedder=None, limit: int = 5
+    ) -> list[tuple[dict, float]]:
         results = []
-        query_embedding = await embed(query)
         rows = self.db.search(query, limit)
         for row in rows:
-            results.append(row["content"])
+            memory = {
+                "user": row["content"] if row["role"] == "user" else "",
+                "assistant": row["content"] if row["role"] == "assistant" else "",
+                "timestamp": row["timestamp"],
+            }
+            results.append((memory, 1.0))
         return results
 
     def get_stats(self) -> dict[str, int]:

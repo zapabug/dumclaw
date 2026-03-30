@@ -5,18 +5,15 @@ Control Center with retro-futuristic design
 
 import asyncio
 import json
-import time
 import sqlite3
-from pathlib import Path
-from typing import Optional, List, Dict, Any
+import time
 from datetime import datetime
 from enum import Enum
+from typing import Any
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
-from fastapi.responses import HTMLResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
 import uvicorn
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse, JSONResponse
 
 
 class TierMode(Enum):
@@ -64,13 +61,13 @@ class DumclawWeb:
         self.host = host
         self.port = port
         self.app = FastAPI(title="Dumclaw Control Center")
-        self.websockets: List[WebSocket] = []
+        self.websockets: list[WebSocket] = []
         self.tier = TierMode.DUM
         self.agent = None
-        self.startup_sequence: List[StartupItem] = []
-        self.relays: Dict[str, RelayStatus] = {}
-        self.cron_jobs: List[CronJob] = []
-        self.conversation: List[Dict] = []
+        self.startup_sequence: list[StartupItem] = []
+        self.relays: dict[str, RelayStatus] = {}
+        self.cron_jobs: list[CronJob] = []
+        self.conversation: list[dict] = []
         self._startup_complete = False
 
         self._setup_routes()
@@ -142,19 +139,21 @@ class DumclawWeb:
             except Exception:
                 pass
 
-    def get_startup_items(self) -> List[Dict]:
+    def get_startup_items(self) -> list[dict]:
         """Get current startup sequence."""
         return [{"name": item.name, "status": item.status} for item in self.startup_sequence]
 
     def _setup_default_relays(self):
-        """Setup default relay list."""
-        default_relays = [
-            "wss://relay.snort.social",
-            "wss://nos.lol",
-            "wss://relay.damus.io",
-            "wss://relay.primal.net",
-        ]
-        for url in default_relays:
+        """Setup relay list from config or defaults."""
+        from dumclaw.config import Config
+
+        config = Config.load()
+        relays = config.get("network.relays") or config.get("network.relay")
+        if not relays:
+            relays = ["wss://relay.snort.social"]
+        if isinstance(relays, str):
+            relays = [relays]
+        for url in relays:
             self.relays[url] = RelayStatus(url)
 
     def _setup_default_cron_jobs(self):
@@ -279,8 +278,8 @@ class DumclawWeb:
             if not q:
                 return JSONResponse({"results": [], "query": q})
             try:
-                from dumclaw.memory.encrypted_store import EncryptedMemoryStore
                 from dumclaw.memory.embedding import get_embedder
+                from dumclaw.memory.encrypted_store import EncryptedMemoryStore
 
                 store = EncryptedMemoryStore()
                 embedder = get_embedder()
@@ -290,15 +289,14 @@ class DumclawWeb:
                     results = await store.search_memories(q, embedder=embedder, limit=5)
                     memories = []
                     for memory, score in results:
-                        if isinstance(memory, dict) and "user" in memory:
-                            memories.append(
-                                {
-                                    "user": memory.get("user", ""),
-                                    "assistant": memory.get("assistant", ""),
-                                    "timestamp": memory.get("timestamp", ""),
-                                    "score": round(score, 2),
-                                }
-                            )
+                        memories.append(
+                            {
+                                "user": memory.get("user", ""),
+                                "assistant": memory.get("assistant", ""),
+                                "timestamp": memory.get("timestamp", ""),
+                                "score": round(score, 2),
+                            }
+                        )
                     return JSONResponse({"results": memories, "query": q})
                 finally:
                     loop.close()
@@ -410,6 +408,97 @@ class DumclawWeb:
             except Exception as e:
                 return {"success": False, "error": str(e)}
 
+        @self.app.get("/api/filters/settings")
+        async def get_filters_settings():
+            """Get filters settings."""
+            from dumclaw.config import Config
+
+            config = Config.load()
+            return JSONResponse(
+                {
+                    "kind_1": config.get("filters.kind_1", True),
+                    "kind_4": config.get("filters.kind_4", True),
+                    "kind_1059": config.get("filters.kind_1059", True),
+                    "kinds": config.get("filters.kinds", [1, 4, 1059]),
+                }
+            )
+
+        @self.app.post("/api/filters/settings")
+        async def save_filters_settings(data: dict):
+            """Save filters settings."""
+            from dumclaw.config import Config
+
+            config = Config.load()
+
+            if "kind_1" in data:
+                config.set("filters.kind_1", bool(data["kind_1"]))
+            if "kind_4" in data:
+                config.set("filters.kind_4", bool(data["kind_4"]))
+            if "kind_1059" in data:
+                config.set("filters.kind_1059", bool(data["kind_1059"]))
+            if "kinds" in data:
+                config.set("filters.kinds", data["kinds"])
+
+            config.save()
+            return {"success": True}
+
+        @self.app.get("/api/privacy/settings")
+        async def get_privacy_settings():
+            """Get privacy settings."""
+            from dumclaw.config import Config
+
+            config = Config.load()
+            return JSONResponse(
+                {
+                    "shield_enabled": config.get("privacy.shield_enabled", True),
+                    "cloud_escalation": config.get("privacy.cloud_escalation", False),
+                }
+            )
+
+        @self.app.post("/api/privacy/settings")
+        async def save_privacy_settings(data: dict):
+            """Save privacy settings."""
+            from dumclaw.config import Config
+
+            config = Config.load()
+
+            if "shield_enabled" in data:
+                config.set("privacy.shield_enabled", bool(data["shield_enabled"]))
+            if "cloud_escalation" in data:
+                config.set("privacy.cloud_escalation", bool(data["cloud_escalation"]))
+
+            config.save()
+            return {"success": True}
+
+        @self.app.get("/api/skills/list")
+        async def get_skills():
+            """Get list of available skills."""
+            return JSONResponse(
+                {
+                    "skills": [
+                        {
+                            "name": "public_post",
+                            "enabled": True,
+                            "description": "Post publicly to Nostr",
+                        },
+                        {"name": "dm", "enabled": True, "description": "Send direct messages"},
+                        {"name": "weather", "enabled": True, "description": "Get current weather"},
+                        {
+                            "name": "memory_search",
+                            "enabled": True,
+                            "description": "Search your memories",
+                        },
+                    ]
+                }
+            )
+
+        @self.app.post("/api/skills/toggle")
+        async def toggle_skill(data: dict):
+            """Toggle a skill on/off."""
+            skill_name = data.get("name", "")
+            enabled = data.get("enabled", True)
+            return {"success": True, "skill": skill_name, "enabled": enabled}
+
         @self.app.websocket("/ws")
         async def websocket_endpoint(websocket: WebSocket):
             await websocket.accept()
@@ -446,9 +535,10 @@ class DumclawWeb:
             qr_data = setup.generate_qr_data()
 
             try:
-                import qrcode
-                import io
                 import base64
+                import io
+
+                import qrcode
 
                 qr = qrcode.QRCode(
                     version=1,
@@ -514,8 +604,8 @@ class DumclawWeb:
         @self.app.post("/api/setup/complete")
         async def complete_setup():
             """Complete the setup by initializing encryption key in bunker."""
-            from dumclaw.setup.flow import SetupFlow
             from dumclaw.network.nip46 import Nip46Signer
+            from dumclaw.setup.flow import SetupFlow
 
             setup = SetupFlow()
             setup._load_state()
@@ -544,6 +634,28 @@ class DumclawWeb:
             except Exception as e:
                 return JSONResponse({"success": False, "error": str(e)})
 
+        @self.app.post("/api/dm")
+        async def send_dm(data: dict):
+            """Send a DM via DMSkill (supports both NIP-46 bunker and bot_keys)."""
+            from dumclaw.skills.dm import get_dm_skill
+
+            recipient = data.get("recipient", "")
+            message = data.get("message", "")
+
+            if not message:
+                return JSONResponse({"success": False, "error": "Missing message"})
+
+            try:
+                skill = get_dm_skill()
+                result = await skill.execute(recipient=recipient, message=message)
+
+                if result.success:
+                    return JSONResponse({"success": True, "message": result.message})
+                else:
+                    return JSONResponse({"success": False, "error": result.message})
+            except Exception as e:
+                return JSONResponse({"success": False, "error": str(e)})
+
     async def _handle_ws_message(self, ws: WebSocket, data: str):
         """Handle WebSocket message."""
         try:
@@ -565,64 +677,177 @@ class DumclawWeb:
         except json.JSONDecodeError:
             pass
 
-    async def _process_message(self, message: str) -> Dict[str, Any]:
+    async def _process_message(self, message: str) -> dict[str, Any]:
         """Process a user message through the agent or direct Ollama."""
+        import json
+
         from dumclaw.config import Config
+        from dumclaw.skills import (
+            execute_skill,
+            get_tools_definition,
+            initialize_skills,
+        )
 
         config = Config.load()
         tier = self.tier.value
         model = config.get(f"llm.model_{tier}") or config.get("llm.model", "granite4:1b")
 
+        initialize_skills()
+        tools = get_tools_definition()
+
         llm_client = None
+        is_custom_endpoint = False
 
         if self.agent and self.agent.llm_client:
             llm_client = self.agent.llm_client
         else:
-            try:
-                from dumclaw.llm.ollama import OllamaClient
+            cloud_enabled = config.get("cloud.enabled", False)
+            cloud_endpoint = config.get("cloud.endpoint", "")
+            cloud_api_key = config.get("cloud.api_key", "")
 
-                llm_client = OllamaClient()
-            except Exception as e:
-                return {"content": f"Failed to initialize LLM: {str(e)}", "type": "error"}
+            if tier == "pro" and cloud_enabled and cloud_endpoint:
+                try:
+                    from dumclaw.llm.custom import CustomLLMClient
+
+                    llm_client = CustomLLMClient(cloud_endpoint, cloud_api_key or None)
+                    is_custom_endpoint = True
+                except Exception as e:
+                    return {
+                        "content": f"Failed to initialize cloud client: {str(e)}",
+                        "type": "error",
+                    }
+            else:
+                try:
+                    from dumclaw.llm.ollama import OllamaClient
+
+                    llm_client = OllamaClient()
+                except Exception as e:
+                    return {"content": f"Failed to initialize LLM: {str(e)}", "type": "error"}
+
+        messages = [
+            {"role": "system", "content": self._get_system_prompt()},
+            {"role": "user", "content": message},
+        ]
 
         try:
-            result = llm_client.chat(
-                model=model,
-                messages=[
-                    {"role": "system", "content": self._get_system_prompt()},
-                    {"role": "user", "content": message},
-                ],
-            )
+            max_tool_calls = 5
+            tool_call_count = 0
 
-            response = result.message.content
+            while tool_call_count < max_tool_calls:
+                result = llm_client.chat(
+                    model=model,
+                    messages=messages,
+                    tools=tools if tools else None,
+                )
+
+                if is_custom_endpoint:
+                    response_content = result["message"]["content"]
+                    tool_calls = result.get("tool_calls", [])
+                else:
+                    response_content = result.message.content
+                    tool_calls = getattr(result.message, "tool_calls", []) or []
+
+                if not tool_calls:
+                    break
+
+                tool_call_count += 1
+
+                for tool_call in tool_calls:
+                    if is_custom_endpoint:
+                        func_name = tool_call["function"]["name"]
+                        func_args = tool_call["function"]["arguments"]
+                    else:
+                        func_name = tool_call.function.name
+                        func_args = tool_call.function.arguments
+
+                    if isinstance(func_args, str):
+                        func_args = json.loads(func_args)
+
+                    skill_result = await execute_skill(func_name, **func_args)
+
+                    messages.append(
+                        {
+                            "role": "assistant",
+                            "content": None,
+                            "tool_calls": [tool_call],
+                        }
+                    )
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_name": func_name,
+                            "content": skill_result.message,
+                        }
+                    )
 
             self.conversation.append(
-                {"role": "assistant", "content": response, "timestamp": datetime.now().isoformat()}
+                {
+                    "role": "assistant",
+                    "content": response_content,
+                    "timestamp": datetime.now().isoformat(),
+                }
             )
 
-            return {"content": response, "type": "response"}
+            return {"content": response_content, "type": "response"}
         except Exception as e:
             return {"content": f"Error: {str(e)}", "type": "error"}
 
     def _get_system_prompt(self) -> str:
         """Get system prompt based on tier."""
+        from dumclaw.skills import initialize_skills, get_tools_definition
+
+        initialize_skills()
+        tools = get_tools_definition()
+        tool_list = (
+            "\n".join([f"- {t['function']['name']}: {t['function']['description']}" for t in tools])
+            if tools
+            else "(no tools available)"
+        )
+
         tier_prompts = {
-            TierMode.DUM: """You are Dumclaw in MINIMAL mode. 
-You are a local AI assistant that executes specific skills. 
-Be extremely concise - under 50 words per response.
-Focus on direct execution, not conversation.""",
-            TierMode.AGENT: """You are Dumclaw in AGENT mode.
-Semi-autonomous AI assistant with limited skills.
-You can chain up to 3 skills together.
+            TierMode.DUM: f"""You are Dumclaw in MINIMAL mode.
+You have access to Nostr tools. Use them when needed.
+
+Available tools:
+{tool_list}
+
+NOSTR RULES:
+- ALWAYS confirm Nostr actions: "DM sent. Done!" or "Admin set. Done!"
+- DMs can only go to your follows (people you follow on Nostr)
+- If no recipient specified, DM goes to your admin (yourself)
+- Include hints when asking for user input
+
+Be extremely concise - under 50 words per response.""",
+            TierMode.AGENT: f"""You are Dumclaw in AGENT mode.
+Semi-autonomous AI assistant with Nostr tools.
+
+Available tools:
+{tool_list}
+
+NOSTR RULES:
+- ALWAYS confirm Nostr actions: "DM sent. Done!" or "Note posted. Done!"
+- DMs can only go to your follows (people you follow on Nostr)
+- If no recipient specified, DM goes to your admin
+- Include hints when asking for input
+
 Be helpful but concise - under 100 words.""",
-            TierMode.PRO: """You are Dumclaw in PRO mode.
-Full-featured AI with cloud escalation available.
-Privacy shield is active. You may escalate to cloud for complex tasks.
-Balance privacy with capability.""",
+            TierMode.PRO: f"""You are Dumclaw in PRO mode.
+Full-featured AI with Nostr tools and cloud escalation.
+
+Available tools:
+{tool_list}
+
+NOSTR RULES:
+- ALWAYS confirm Nostr actions: "DM sent. Done!" or "Note posted. Done!"
+- DMs can only go to your follows
+- If no recipient specified, DM goes to your admin
+- Include helpful hints
+
+Privacy shield is active.""",
         }
         return tier_prompts.get(self.tier, tier_prompts[TierMode.DUM])
 
-    def _get_status_json(self) -> Dict[str, Any]:
+    def _get_status_json(self) -> dict[str, Any]:
         """Get current status as JSON."""
         from dumclaw.config import Config
 
@@ -655,7 +880,7 @@ Balance privacy with capability.""",
             "skills_active": len([j for j in self.cron_jobs if j.enabled]),
         }
 
-    def _get_system_stats_json(self) -> Dict[str, Any]:
+    def _get_system_stats_json(self) -> dict[str, Any]:
         """Get system stats as JSON."""
         try:
             import psutil
@@ -715,15 +940,17 @@ Balance privacy with capability.""",
             "llm_model": llm_model,
         }
 
-    def _get_models_json(self) -> Dict[str, Any]:
+    def _get_models_json(self) -> dict[str, Any]:
         """Get available models filtered by tier and settings."""
         try:
-            from dumclaw.llm.ollama import OllamaClient
             from dumclaw.config import Config
+            from dumclaw.llm.ollama import OllamaClient
 
             config = Config.load()
             tier = self.tier.value
             show_ollama_cloud = config.get("cloud.show_ollama_cloud", False)
+            cloud_enabled = config.get("cloud.enabled", False)
+            cloud_endpoint = config.get("cloud.endpoint", "")
 
             client = OllamaClient()
 
@@ -732,11 +959,24 @@ Balance privacy with capability.""",
 
             # Get cloud models if PRO tier and enabled
             cloud_models = []
+            custom_models = []
+
             if tier == "pro" and show_ollama_cloud:
                 cloud_models = client.list_cloud_models()
 
+            # Get custom endpoint models if PRO tier and cloud enabled
+            if tier == "pro" and cloud_enabled and cloud_endpoint:
+                try:
+                    from dumclaw.llm.custom import CustomLLMClient
+
+                    cloud_api_key = config.get("cloud.api_key", "")
+                    custom_client = CustomLLMClient(cloud_endpoint, cloud_api_key or None)
+                    custom_models = custom_client.list_models()
+                except Exception:
+                    pass
+
             # Combine models
-            all_models = local_models + cloud_models
+            all_models = local_models + cloud_models + custom_models
             model_names = [m.get("name", "") for m in all_models if m.get("name")]
 
             # Get current model for this tier
@@ -752,6 +992,7 @@ Balance privacy with capability.""",
                 "current": current_model,
                 "models": model_names,
                 "has_cloud_models": len(cloud_models) > 0,
+                "has_custom_models": len(custom_models) > 0,
                 "tier": tier,
             }
         except Exception as e:
@@ -793,7 +1034,10 @@ Balance privacy with capability.""",
         """Get Dumclaw's own npub."""
         if self.agent and self.agent.config:
             return self.agent.config.get("agent.npub")
-        return None
+        from dumclaw.config import Config
+
+        config = Config.load()
+        return config.get("agent.npub")
 
     def _get_active_npub(self) -> str:
         """Get the currently displayed npub (shortened)."""
@@ -852,7 +1096,7 @@ Balance privacy with capability.""",
         except Exception:
             return "error"
 
-    def _get_relays_json(self) -> List[Dict]:
+    def _get_relays_json(self) -> list[dict]:
         """Get relays status as JSON."""
         return [
             {
@@ -864,7 +1108,7 @@ Balance privacy with capability.""",
             for url, status in self.relays.items()
         ]
 
-    def _get_cron_jobs_json(self) -> List[Dict]:
+    def _get_cron_jobs_json(self) -> list[dict]:
         """Get cron jobs as JSON."""
         return [
             {
@@ -1269,42 +1513,55 @@ Balance privacy with capability.""",
         }}
         
         /* Relay Status */
-        .relay-list {{
-            font-size: 0.75rem;
+        .relay-content {{
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }}
+        
+        .relay-empty {{
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 10px;
+            opacity: 0.5;
         }}
         
         .relay-item {{
             display: flex;
-            justify-content: space-between;
             align-items: center;
-            padding: 8px 0;
-            border-bottom: 1px solid var(--border);
+            gap: 12px;
+            padding: 10px;
+            background: var(--bg-panel-light);
+            border: 1px solid var(--border);
+            border-radius: 4px;
         }}
         
-        .relay-item:last-child {{
-            border-bottom: none;
+        .relay-info {{
+            flex: 1;
+            min-width: 0;
         }}
         
         .relay-url {{
-            color: var(--text-secondary);
-            font-size: 0.7rem;
-        }}
-        
-        .relay-status {{
-            display: flex;
-            align-items: center;
-            gap: 8px;
+            color: var(--text-primary);
+            font-size: 0.75rem;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }}
         
         .relay-indicator {{
-            width: 6px;
-            height: 6px;
+            width: 8px;
+            height: 8px;
             border-radius: 50%;
             background: var(--text-dim);
+            flex-shrink: 0;
         }}
         
         .relay-indicator.connected {{
             background: var(--green);
+            box-shadow: 0 0 8px var(--green-glow);
+        }}
             box-shadow: 0 0 8px var(--green-glow);
         }}
         
@@ -1564,85 +1821,6 @@ Balance privacy with capability.""",
             background: white;
         }}
         
-        /* Memory Search Bar */
-        .memory-search-bar {{
-            display: flex;
-            gap: 8px;
-            padding: 10px 15px;
-            border-bottom: 1px solid var(--border);
-        }}
-        
-        .memory-search-input {{
-            flex: 1;
-            padding: 8px 12px;
-            background: var(--bg-panel);
-            border: 1px solid var(--border);
-            color: var(--text-primary);
-            font-family: 'JetBrains Mono', monospace;
-            font-size: 0.75rem;
-        }}
-        
-        .memory-search-input:focus {{
-            outline: none;
-            border-color: var(--border-glow);
-        }}
-        
-        .memory-search-btn {{
-            padding: 8px 12px;
-            background: var(--bg-panel);
-            border: 1px solid var(--border);
-            color: var(--text-dim);
-            cursor: pointer;
-        }}
-        
-        .memory-search-btn:hover {{
-            color: var(--success);
-            border-color: var(--success);
-        }}
-        
-        /* Input Area */
-        .input-area {{
-            grid-column: 1 / -1;
-            display: flex;
-            gap: 10px;
-        }}
-        
-        .message-input {{
-            flex: 1;
-            padding: 15px 20px;
-            background: var(--bg-panel);
-            border: 1px solid var(--border);
-            color: var(--text-primary);
-            font-family: 'JetBrains Mono', monospace;
-            font-size: 0.85rem;
-            resize: none;
-        }}
-        
-        .message-input:focus {{
-            outline: none;
-            border-color: var(--border-glow);
-        }}
-        
-        .message-input::placeholder {{
-            color: var(--text-dim);
-        }}
-        
-        .send-btn {{
-            padding: 15px 30px;
-            background: var(--border-glow);
-            border: 1px solid var(--border);
-            color: var(--text-primary);
-            font-family: 'Orbitron', sans-serif;
-            font-size: 0.8rem;
-            letter-spacing: 0.1em;
-            cursor: pointer;
-            transition: all 0.2s;
-        }}
-        
-        .send-btn:hover {{
-            background: var(--text-dim);
-        }}
-        
         /* Mode Toggle */
         .mode-toggle {{
             display: flex;
@@ -1675,18 +1853,56 @@ Balance privacy with capability.""",
             color: var(--gold);
         }}
         
+        .memory-search-inline {{
+            display: flex;
+            gap: 8px;
+            align-items: center;
+        }}
+        
+        .memory-search-inline .memory-search-input {{
+            width: 200px;
+            padding: 4px 10px;
+            background: var(--bg-panel-light);
+            border: 1px solid var(--border);
+            color: var(--text-primary);
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.7rem;
+        }}
+        
+        .memory-search-inline .memory-search-btn {{
+            padding: 4px 8px;
+            background: var(--bg-panel-light);
+            border: 1px solid var(--border);
+            color: var(--text-dim);
+            cursor: pointer;
+        }}
+        
+        .memory-search-inline .memory-search-btn:hover {{
+            border-color: var(--gold);
+            color: var(--gold);
+        }}
+        
         /* Conversation Panel Layout */
         .conversation.panel {{
             display: flex;
             flex-direction: column;
-            height: 220px;
+            height: 300px;
+            padding: 0;
+        }}
+        
+        .conversation.panel .panel-header {{
+            padding: 15px 20px;
+            border-bottom: 1px solid var(--border);
+            flex-shrink: 0;
         }}
         
         .messages {{
             flex: 1;
             overflow-y: auto;
-            min-height: 100px;
-            padding: 10px;
+            padding: 15px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
         }}
         
         .messages.collapsed {{
@@ -1696,9 +1912,10 @@ Balance privacy with capability.""",
         .input-area {{
             display: flex;
             gap: 10px;
-            padding: 12px;
+            padding: 15px 20px;
             border-top: 1px solid var(--border);
-            background: var(--bg-panel-light);
+            background: var(--bg-panel);
+            flex-shrink: 0;
         }}
         
         .message-input {{
@@ -1737,21 +1954,25 @@ Balance privacy with capability.""",
         }}
         
         .message {{
-            padding: 8px 12px;
-            margin-bottom: 8px;
-            font-size: 0.8rem;
+            padding: 12px 15px;
+            font-size: 0.85rem;
             line-height: 1.4;
             border-radius: 4px;
+            border: 1px solid var(--border);
         }}
         
         .message.user {{
-            background: var(--bg-panel-light);
-            border-left: 3px solid var(--border-glow);
+            background: var(--bg-panel);
+            border-left: 3px solid var(--green);
+            align-self: flex-start;
+            max-width: 80%;
         }}
         
         .message.assistant {{
-            background: rgba(107, 63, 160, 0.1);
+            background: rgba(107, 63, 160, 0.15);
             border-left: 3px solid var(--purple);
+            align-self: flex-end;
+            max-width: 80%;
         }}
         
         .memory-search-header {{
@@ -1774,7 +1995,7 @@ Balance privacy with capability.""",
             margin-bottom: 5px;
         }}
         
-        .memory-result-gerald {{
+        .memory-result-assistant {{
             color: var(--purple);
             font-size: 0.8rem;
             margin-bottom: 5px;
@@ -2085,17 +2306,16 @@ Balance privacy with capability.""",
             </div>
             
             <!-- Relay Status -->
-            <div class="panel relay-status" style="grid-area: relay;">
+            <div class="panel relay-status" style="grid-area: relay;" id="relay-status-panel">
                 <div class="panel-header">
                     <span>RELAY STATUS</span>
                     <span class="icon">[NET]</span>
                 </div>
-                <div class="relay-list" id="relay-list">
-                    <div class="relay-item">
-                        <span class="relay-url">Loading...</span>
-                        <div class="relay-status">
-                            <div class="relay-indicator"></div>
-                            <span>--</span>
+                <div class="relay-content" id="relay-list">
+                    <div class="relay-empty" id="relay-empty">
+                        <div class="relay-indicator"></div>
+                        <div class="relay-info">
+                            <div class="relay-url">No relays configured</div>
                         </div>
                     </div>
                 </div>
@@ -2154,11 +2374,10 @@ Balance privacy with capability.""",
             <div class="panel conversation" id="conversation-panel" style="grid-area: conversation;">
                 <div class="panel-header">
                     <span>CONVERSATION</span>
-                    <button class="toggle-btn" id="toggle-conversation" title="Toggle">▼</button>
-                </div>
-                <div class="memory-search-bar" id="memory-search-bar">
-                    <input type="text" class="memory-search-input" id="memory-search-input" placeholder="Search memories..." />
-                    <button class="memory-search-btn" id="memory-search-btn">🔍</button>
+                    <div class="memory-search-inline">
+                        <input type="text" class="memory-search-input" id="memory-search-input" placeholder="Search memories..." />
+                        <button class="memory-search-btn" id="memory-search-btn">🔍</button>
+                    </div>
                 </div>
                 <div class="messages" id="messages">
                     <!-- Messages here -->
@@ -2424,24 +2643,16 @@ Balance privacy with capability.""",
         }});
         
         function addMessage(role, content) {{
-            const conv = document.getElementById('conversation');
+            const conv = document.getElementById('messages');
             const msg = document.createElement('div');
             msg.className = `message ${{role}}`;
             msg.innerHTML = `
                 <div class="role">${{role === 'user' ? 'You' : 'Dumclaw'}}</div>
                 <div class="content">${{content}}</div>
             `;
-            conv.insertBefore(msg, conv.firstChild);
+            conv.prepend(msg);
             conv.scrollTop = 0;
         }}
-        
-        // Toggle conversation visibility
-        document.getElementById('toggle-conversation').addEventListener('click', () => {{
-            const conv = document.getElementById('conversation');
-            const btn = document.getElementById('toggle-conversation');
-            conv.classList.toggle('collapsed');
-            btn.textContent = conv.classList.contains('collapsed') ? '▶' : '▼';
-        }});
         
         let startupCompleteShown = false;
         
@@ -2610,7 +2821,7 @@ Balance privacy with capability.""",
                         const div = document.createElement('div');
                         div.className = 'memory-result';
                         div.innerHTML = '<div class="memory-result-you">You: ' + escapeHtml(result.user) + '</div>' +
-                                       '<div class="memory-result-gerald">Gerald: ' + escapeHtml(result.assistant) + '</div>' +
+                                       '<div class="memory-result-assistant">Assistant: ' + escapeHtml(result.assistant) + '</div>' +
                                        '<div class="memory-result-time">' + result.timestamp + '</div>';
                         messagesDiv.appendChild(div);
                     }});
@@ -2752,15 +2963,15 @@ Balance privacy with capability.""",
                         <div class="settings-group-title">Event Kinds</div>
                         <div class="settings-item">
                             <span class="settings-label">Kind 1 (Notes)</span>
-                            <input type="checkbox" checked />
+                            <input type="checkbox" id="filter-kind-1" checked onchange="saveFiltersSettings()" />
                         </div>
                         <div class="settings-item">
                             <span class="settings-label">Kind 4 (Encrypted DMs)</span>
-                            <input type="checkbox" checked />
+                            <input type="checkbox" id="filter-kind-4" checked onchange="saveFiltersSettings()" />
                         </div>
                         <div class="settings-item">
                             <span class="settings-label">Kind 1059 (Gift Wraps)</span>
-                            <input type="checkbox" checked />
+                            <input type="checkbox" id="filter-kind-1059" checked onchange="saveFiltersSettings()" />
                         </div>
                     </div>
                 `,
@@ -2771,9 +2982,15 @@ Balance privacy with capability.""",
                             <span class="settings-label">Current Mode</span>
                             <span class="settings-value" id="signing-mode">Bot Keys</span>
                         </div>
+                    </div>
+                    <div class="settings-group">
+                        <div class="settings-group-title">Bunker Connection</div>
                         <div class="settings-item">
-                            <span class="settings-label">Bunker URI</span>
-                            <input type="text" class="settings-input" placeholder="bunker://..." />
+                            <span class="settings-label">Status</span>
+                            <span class="settings-value" id="bunker-status">Not Connected</span>
+                        </div>
+                        <div class="settings-item">
+                            <button class="send-btn" id="setup-bunker-btn" onclick="openSetupModal()">Connect Bunker</button>
                         </div>
                     </div>
                 `,
@@ -2857,28 +3074,21 @@ Balance privacy with capability.""",
                         <div class="settings-group-title">Privacy Shield</div>
                         <div class="settings-item">
                             <span class="settings-label">Shield Enabled</span>
-                            <div class="cron-toggle active"></div>
+                            <div class="cron-toggle active" id="privacy-shield-toggle" onclick="this.classList.toggle('active'); savePrivacySettings();"></div>
                         </div>
                         <div class="settings-item">
                             <span class="settings-label">Cloud Escalation</span>
-                            <div class="cron-toggle"></div>
+                            <div class="cron-toggle" id="privacy-escalation-toggle" onclick="this.classList.toggle('active'); savePrivacySettings();"></div>
                         </div>
                     </div>
                 `,
                 skills: `
                     <div class="settings-group">
                         <div class="settings-group-title">Installed Skills</div>
-                        <div class="settings-item">
-                            <span class="settings-label">public_post</span>
-                            <span class="settings-value">enabled</span>
-                        </div>
-                        <div class="settings-item">
-                            <span class="settings-label">dm</span>
-                            <span class="settings-value">enabled</span>
-                        </div>
-                        <div class="settings-item">
-                            <span class="settings-label">weather</span>
-                            <span class="settings-value">enabled</span>
+                        <div id="skills-list">
+                            <div class="settings-item">
+                                <span class="settings-label" style="color: var(--text-dim);">Loading skills...</span>
+                            </div>
                         </div>
                     </div>
                 `,
@@ -2905,6 +3115,46 @@ Balance privacy with capability.""",
             if (tab === 'cloud') {{
                 loadCloudSettings();
             }}
+            // Load filters settings when filters tab is opened
+            if (tab === 'filters') {{
+                loadFiltersSettings();
+            }}
+            // Load privacy settings when privacy tab is opened
+            if (tab === 'privacy') {{
+                loadPrivacySettings();
+            }}
+            // Load skills list when skills tab is opened
+            if (tab === 'skills') {{
+                loadSkills();
+            }}
+            // Load bunker status when bunker tab is opened
+            if (tab === 'bunker') {{
+                loadBunkerStatus();
+            }}
+        }}
+        
+        function loadBunkerStatus() {{
+            fetch('/api/setup/status')
+                .then(r => r.json())
+                .then(data => {{
+                    const statusEl = document.getElementById('bunker-status');
+                    const btn = document.getElementById('setup-bunker-btn');
+                    if (statusEl) {{
+                        if (data.status === 'connected') {{
+                            statusEl.textContent = 'Connected';
+                            statusEl.style.color = 'var(--green)';
+                            if (btn) {{
+                                btn.textContent = 'Reconnect';
+                            }}
+                        }} else {{
+                            statusEl.textContent = 'Not Connected';
+                            statusEl.style.color = 'var(--text-dim)';
+                            if (btn) {{
+                                btn.textContent = 'Connect Bunker';
+                            }}
+                        }}
+                    }}
+                }});
         }}
         
         // Cloud tab functions
@@ -2921,6 +3171,76 @@ Balance privacy with capability.""",
                     
                     const ollamaToggle = document.getElementById('cloud-ollama-toggle');
                     ollamaToggle.classList.toggle('active', data.show_ollama_cloud);
+                }});
+        }}
+        
+        // Filters tab functions
+        function loadFiltersSettings() {{
+            fetch('/api/filters/settings')
+                .then(r => r.json())
+                .then(data => {{
+                    document.getElementById('filter-kind-1').checked = data.kind_1 !== false;
+                    document.getElementById('filter-kind-4').checked = data.kind_4 !== false;
+                    document.getElementById('filter-kind-1059').checked = data.kind_1059 !== false;
+                }});
+        }}
+        
+        function saveFiltersSettings() {{
+            const data = {{
+                kind_1: document.getElementById('filter-kind-1').checked,
+                kind_4: document.getElementById('filter-kind-4').checked,
+                kind_1059: document.getElementById('filter-kind-1059').checked,
+            }};
+            fetch('/api/filters/settings', {{
+                method: 'POST',
+                headers: {{ 'Content-Type': 'application/json' }},
+                body: JSON.stringify(data)
+            }}).then(r => r.json()).then(d => {{
+                if (d.success) console.log('Filters saved');
+            }});
+        }}
+        
+        // Privacy tab functions
+        function loadPrivacySettings() {{
+            fetch('/api/privacy/settings')
+                .then(r => r.json())
+                .then(data => {{
+                    document.getElementById('privacy-shield-toggle').classList.toggle('active', data.shield_enabled);
+                    document.getElementById('privacy-escalation-toggle').classList.toggle('active', data.cloud_escalation);
+                }});
+        }}
+        
+        function savePrivacySettings() {{
+            const data = {{
+                shield_enabled: document.getElementById('privacy-shield-toggle').classList.contains('active'),
+                cloud_escalation: document.getElementById('privacy-escalation-toggle').classList.contains('active'),
+            }};
+            fetch('/api/privacy/settings', {{
+                method: 'POST',
+                headers: {{ 'Content-Type': 'application/json' }},
+                body: JSON.stringify(data)
+            }}).then(r => r.json()).then(d => {{
+                if (d.success) console.log('Privacy settings saved');
+            }});
+        }}
+        
+        // Skills tab functions
+        function loadSkills() {{
+            fetch('/api/skills/list')
+                .then(r => r.json())
+                .then(data => {{
+                    const container = document.getElementById('skills-list');
+                    if (container && data.skills) {{
+                        container.innerHTML = data.skills.map(skill => `
+                            <div class="settings-item">
+                                <div>
+                                    <div class="settings-label">${{skill.name}}</div>
+                                    <div style="font-size: 0.65rem; color: var(--text-dim);">${{skill.description}}</div>
+                                </div>
+                                <div class="cron-toggle ${{skill.enabled ? 'active' : ''}}" data-skill="${{skill.name}}"></div>
+                            </div>
+                        `).join('');
+                    }}
                 }});
         }}
         
@@ -3062,15 +3382,21 @@ Balance privacy with capability.""",
         fetch('/api/relays')
             .then(r => r.json())
             .then(data => {{
-                document.getElementById('relay-list').innerHTML = data.map(relay => `
-                    <div class="relay-item">
-                        <span class="relay-url">${{relay.url.replace('wss://', '')}}</span>
-                        <div class="relay-status">
+                const relayList = document.getElementById('relay-list');
+                const relayEmpty = document.getElementById('relay-empty');
+                if (data.length > 0) {{
+                    relayEmpty.style.display = 'none';
+                    relayList.innerHTML = data.map(relay => `
+                        <div class="relay-item">
                             <div class="relay-indicator ${{relay.connected ? 'connected' : ''}}"></div>
-                            <span>${{relay.connected ? relay.latency_ms + 'ms' : 'offline'}}</span>
+                            <div class="relay-info">
+                                <div class="relay-url">${{relay.url.replace('wss://', '').split('.')[0]}}</div>
+                            </div>
                         </div>
-                    </div>
-                `).join('');
+                    `).join('');
+                }} else {{
+                    relayEmpty.style.display = 'flex';
+                }}
             }});
         
         // Start WebSocket
@@ -3080,9 +3406,16 @@ Balance privacy with capability.""",
         const setupOverlay = document.getElementById('setup-overlay');
         const setupContent = document.getElementById('setup-content');
         const setupCloseBtn = document.getElementById('setup-close');
+        let setupBunkerBtn = null;
         
         function hideSetupModal() {{
             setupOverlay.classList.remove('active');
+        }}
+        
+        function openSetupModal() {{
+            setupBunkerBtn = document.getElementById('setup-bunker-btn');
+            setupOverlay.classList.add('active');
+            startSetup();
         }}
         
         setupCloseBtn.addEventListener('click', hideSetupModal);
@@ -3217,7 +3550,7 @@ Balance privacy with capability.""",
         """Run the web server."""
         uvicorn.run(self.app, host=self.host, port=self.port, log_level="info")
 
-    async def broadcast(self, message: Dict):
+    async def broadcast(self, message: dict):
         """Broadcast message to all WebSocket clients."""
         for ws in self.websockets:
             try:

@@ -1,6 +1,6 @@
 # Ollama Integration Reference
 
-> **Status:** Basic implementation complete. Async and tool calling to be added later.
+> **Status:** Basic implementation complete. Tool calling implemented.
 
 ---
 

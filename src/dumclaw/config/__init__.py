@@ -11,7 +11,7 @@ import os
 
 DEFAULT_CONFIG = {
     "agent": {
-        "name": "Gerald",
+        "name": "Dumclaw",
         "npub": None,
         "nsec": None,
         "persona": "grumpy",
@@ -52,6 +52,7 @@ DEFAULT_CONFIG = {
     },
     "security": {
         "owner_npub": None,
+        "admin_npub": None,
         "allowed_npubs": [],
     },
     "memory": {

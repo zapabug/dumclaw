@@ -14,17 +14,16 @@ DUMCLAW Web UI - Visual Layout
 │  │ SYSTEM MONITOR  │ │TIER  │ │ RELAY STATUS    │              │
 │  │ [CPU/RAM GRAPH] │ │SLIDER│ │ ○ primal.net    │              │
 │  │ RAM: --% CPU: --│ │ DUM  │ │ ○ nip17.com    │              │
-│  │ LLM: --        │ │AGENT │ │ ○ snort.social  │              │
-│  └─────────────────┘ │ PRO  │ └─────────────────┘              │
-│  │                                                        │
-│  ├──────────────────────────────────────────────────────────┤
+│  │                 │ │AGENT │ └─────────────────┘              │
+│  │                 │ │ PRO  │                                  │
+│  ├─────────────────┴─┴──────┴──────────────────────────────────┤
 │  │ SYSTEM OVERVIEW                                          │
 │  │ ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐       │
 │  │ │ Model ▼  │ │ Memory   │ │ Skills   │ │ Npub     │       │
 │  │ │ qwen2:1b │ │    0     │ │    2     │ │ abc123...│       │
 │  │ └──────────┘ └──────────┘ └──────────┘ └──────────┘       │
 │  ├──────────────────────────────────────────────────────────┤
-│  │ CONVERSATION                                             │
+│  │ CONVERSATION  [Search memories...🔍]                     │
 │  │ ┌─────────────────────────────────────────────────────┐  │
 │  │ │ [messages appear here]                               │  │
 │  │ │                                                      │  │
@@ -63,9 +62,14 @@ POST /api/tier             → Set tier (DUM/AGENT/PRO) ✅
 GET  /api/cloud/settings   → Cloud provider config
 POST /api/cloud/settings   → Save cloud provider config
 GET  /api/cloud/test       → Test custom endpoint
-GET  /api/relays           → Relay status
+GET  /api/relays           → Relay status (from config)
+GET  /api/npubs            → Get npub info
+POST /api/npub/toggle      → Toggle npub view (Dumclaw/Owner)
+POST /api/security/add-npub → Add allowed npub
+POST /api/security/remove-npub → Remove allowed npub
 GET  /api/startup          → Startup sequence status
 GET  /api/system-stats     → CPU/RAM stats
 GET  /api/conversation     → Message history
 GET  /api/memory/search   → Search memories
+GET  /api/cron-jobs       → Cron jobs
 WS   /ws                   → Real-time updates

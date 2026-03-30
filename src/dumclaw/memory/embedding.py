@@ -1,20 +1,18 @@
-from typing import Any
-
 from ..llm.ollama import OllamaClient
 
 _embedder_instance: OllamaClient | None = None
 
 
-def get_embedder(base_url: str = "http://localhost:11434") -> OllamaClient:
+def get_embedder(ollama_url: str = "http://localhost:11434") -> OllamaClient:
     global _embedder_instance
     if _embedder_instance is None:
-        _embedder_instance = OllamaClient(base_url=base_url)
+        _embedder_instance = OllamaClient(ollama_url=ollama_url)
     return _embedder_instance
 
 
-async def embed(text: str, model: str = "nomic-embed-text") -> list[float]:
+def embed(text: str, model: str = "nomic-embed-text") -> list[float]:
     embedder = get_embedder()
-    return await embedder.embed(text, model)
+    return embedder.embed(model, text)
 
 
 async def embed_batch(texts: list[str], model: str = "nomic-embed-text") -> list[list[float]]:

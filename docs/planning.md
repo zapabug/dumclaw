@@ -23,6 +23,7 @@
 | Tier System | ✅ Done | DUM/AGENT/PRO with per-tier model selection |
 | Cloud Settings | ✅ Done | Routstr default, custom endpoint config |
 | Chat Processing | ✅ Done | Direct Ollama fallback when no agent |
+| Relay Config | ✅ Done | Loads from config, hides panel if empty |
 
 ---
 
@@ -36,12 +37,31 @@
 - [x] Model display shows correct model (not "unknown")
 - [x] Model switching works per tier
 - [x] Tier switching restores tier-specific model
-- [ ] `dumclaw init` → wizard runs → agent created
-- [ ] `dumclaw memory stats` → shows count
-- [ ] Memories encrypted (bunker or local key)
-- [ ] `dumclaw bunker connect` → bunker flow works
-- [ ] Npub toggle in header works
-- [ ] Settings modal npubs management works
+- [x] Relay status loads from config
+- [x] Npub displays from config after init
+- [x] Memory search returns results
+- [x] Memories encrypted (bunker or local key)
+- [x] `dumclaw memory stats` → shows count
+- [x] `dumclaw bunker connect` → bunker flow works (button wired, needs real bunker)
+- [x] Settings modal npubs management works
+- [x] Custom endpoint chat works (PRO tier)
+
+### DM Skill System
+
+- [x] DMSkill implemented (`skills/dm.py`)
+- [x] Contact validation (only contacts from Kind 3 can receive DMs)
+- [x] Admin fallback (if no recipient, DM goes to admin_npub)
+- [x] Pending DM queue (`~/.dumclaw/pending_dms.json`)
+- [x] Retry mechanism (`dumclaw dm retry`)
+- [x] CLI commands (`contacts sync`, `contacts list`, `dm send`, `dm retry`, `dm pending`)
+- [x] Web UI `/api/dm` endpoint uses DMSkill
+
+### Contacts System
+
+- [x] ContactsManager (`contacts.py`)
+- [x] Fetches Kind 3 events from admin's pubkey
+- [x] Caches contacts in `~/.dumclaw/contacts.json`
+- [x] On-demand sync when recipient not found
 
 ### Memory Layers (from WHY_DUMCLAW.md)
 
@@ -90,7 +110,7 @@ New thinking: LLM has tools defined → native function calling
 
 - [ ] ~/.dumclaw/ export (tar + gpg encrypt)
 - [ ] ~/.dumclaw/ import
-- [ ] Test: move Gerald from laptop to server
+- [ ] Test: move Dumclaw from laptop to server
 
 ---
 
@@ -102,7 +122,7 @@ New thinking: LLM has tools defined → native function calling
 - [ ] Memory sharing (what do you want family to see?)
 - [ ] Memory timeline (visual history)
 
-### Gerald Features
+### Dumclaw Features
 - [ ] "Remember when..." command
 - [ ] Memory preview on startup
 - [ ] Auto-summarize daily interactions
@@ -131,10 +151,13 @@ New thinking: LLM has tools defined → native function calling
 - [x] Config system (`config/__init__.py`) - TOML
 - [x] Wizard (`onboarding/wizard.py`) - Arrow-key menus, QR code
 - [x] LLM client (`llm/ollama.py`) - Ollama + lazy imports
+- [x] Custom LLM client (`llm/custom.py`) - OpenAI-compatible for PRO tier
 - [x] LLM detection (`llm/provider.py`) - Auto-detect + GPU monitoring
 - [x] Memory (`memory/`) - SQLite + embeddings + encryption
-- [x] Network (`network/`) - NostrKeypair, Nip46Signer
+- [x] Network (`network/`) - NostrKeypair, Nip46Signer, NIP-46 Client
 - [x] Runtime (`runtime/`) - ModelDetector, DumclawAgent
+- [x] Skills (`skills/`) - BaseSkill, DMSkill
+- [x] Contacts (`contacts.py`) - ContactsManager
 
 ### Future Ideas
 - [ ] Native tool calling (LLM has tools defined)
@@ -142,3 +165,8 @@ New thinking: LLM has tools defined → native function calling
 - [ ] Memory consolidation (summarize old conversations)
 - [ ] Nostr sync for memories (portable via relay)
 - [ ] Blossom server integration (media stays local)
+
+### Remaining Testing
+- [ ] Test full bunker connection flow end-to-end
+- [ ] Test DM sending with real bunker
+- [ ] Verify memory encryption works

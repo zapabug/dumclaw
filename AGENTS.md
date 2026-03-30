@@ -7,6 +7,7 @@
 
 | File | Purpose |
 |------|---------|
+| `docs/ongoing.md` | Current implementation plan |
 | `docs/build.md` | Current implementation truth |
 | `docs/planning.md` | What's working, what's next |
 | `docs/WHY_DUMCLAW.md` | Philosophy: "LLM is interface, memory is intelligence" |
