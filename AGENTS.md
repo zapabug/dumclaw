@@ -1,146 +1,130 @@
 # Dumclaw Agent Reference
 
-> Read `docs/WHY_DUMCLAW.md` for philosophy.
-> Read `docs/ongoing.md` for current work.
-> Read `docs/build.md` for confirmed working features.
-
----
+> Read `docs/WHY_DUMCLAW.md` first for project philosophy.
+> Read `docs/ongoing.md` for current implementation status.
 
 ## Philosophy
 
 **"LLM is interface. Memory is intelligence."**
 
-Modern local models (granite4, qwen2.5, llama3.1) have native tool calling. Memory retrieval and persistence are priority.
-
----
+Modern models (granite4, qwen2.5, llama3.1) have native tool calling. The priority is memory retrieval and persistence, not skill routing.
 
 ## Build / Lint / Test Commands
 
 ```bash
-# Install
+# Install in development mode
 pip install -e ".[dev]"
 
 # Lint (Ruff: E, F, W, I, N, UP, B, C4)
 ruff check src/
 ruff check src/dumclaw/ui/web.py  # single file
-ruff check src/ --fix             # auto-fix
 
-# Type check (Python 3.11+)
+# Auto-fix lint issues
+ruff check src/ --fix
+
+# Type check (strict mode, Python 3.11+)
 mypy src/dumclaw/
 
-# Tests
+# Run tests
 pytest tests/
-pytest tests/test_skills.py -v          # single file
-pytest tests/test_skills.py::test_name -v  # single test
+pytest tests/test_skills.py -v          # single test file
+pytest tests/test_skills.py::test_set_admin -v  # single test
 
-# Run web UI
+# Web UI (development)
 python -m dumclaw.main web
 
-# CLI
+# CLI commands
 python -m dumclaw.main status
 python -m dumclaw.main config show
-
-# NIP-46 testing
-python test_bunker_connection.py connection  # test bunker
-python test_bunker_connection.py admin       # test Amber signing
 ```
-
----
 
 ## Code Style
 
-### Ruff
+### Ruff Configuration
 - Line length: 100
 - Target: Python 3.11
 - Rules: E, F, W, I, N, UP, B, C4
-- E501 (line too long) ignored
+- Exception: E501 (line too long) ignored
 
-### Formatting
+### Formatting Rules
 - Single quotes for strings
-- f-strings for interpolation
+- f-strings for string interpolation
 - 4-space indentation (no tabs)
-- Trailing commas in multi-line
-- Type hints required on all functions
+- Trailing commas in multi-line constructs
+- Type hints required on all function signatures
 
 ### Import Order
 ```python
 # stdlib
 import asyncio
 import json
+import time
 from pathlib import Path
 
 # third-party
 from nostr_sdk import Keys, EventBuilder, Kind
-import websockets
+from fastapi import FastAPI
 
 # local
 from dumclaw.config import Config
 from dumclaw.skills import execute_skill
 ```
 
-### Naming
-| Type | Convention | Example |
-|------|-----------|---------|
-| Classes | PascalCase | `DumclawWeb`, `RelayManager` |
-| Functions/methods | snake_case | `get_relays_json`, `_on_relay_event` |
-| Constants | UPPER_SNAKE_CASE | `NIP46_KIND`, `MAX_RETRIES` |
-| Private methods | `_leading_underscore` | `_connect_relay` |
-| Type variables | PascalCase | `T`, `AnyStr` |
+### Naming Conventions
+- Classes: `PascalCase` (e.g., `DumclawWeb`, `RelayManager`)
+- Functions/methods: `snake_case` (e.g., `get_relays_json`, `_on_relay_event`)
+- Constants: `UPPER_SNAKE_CASE` (e.g., `NIP46_KIND`, `MAX_RETRIES`)
+- Private methods: `_leading_underscore`
+- Type variables: `PascalCase` (e.g., `T`, `AnyStr`)
 
 ### Error Handling
 - Use specific exceptions, not bare `except:`
-- Log errors: `print(f"[Module] Error: {e}")`
+- Log errors with context: `print(f"[Module] Error: {e}")`
 - Return `None` on failure when appropriate
-- Never expose secrets in errors
+- Never expose secrets in error messages
 
 ### Async Patterns
 ```python
-# Top-level async
+# Use asyncio.run() for top-level async
 async def main():
     await some_async_function()
 
 asyncio.run(main())
 
-# Blocking in async
+# For blocking code in async context, use asyncio.to_thread()
 result = await asyncio.to_thread(blocking_function, arg)
 ```
-
----
 
 ## Key Files
 
 | Component | File |
 |-----------|------|
-| NIP-46 client | `src/dumclaw/network/nip46_client.py` |
-| Relay manager | `src/dumclaw/network/relay_manager.py` |
-| Skills module | `src/dumclaw/skills/` |
-| Web UI | `src/dumclaw/ui/web.py` |
-| Ollama client | `src/dumclaw/llm/ollama.py` |
+| Agent runtime | `src/dumclaw/runtime/agent.py` |
+| LLM client | `src/dumclaw/llm/ollama.py` |
+| Memory store | `src/dumclaw/memory/encrypted_store.py` |
 | Config | `src/dumclaw/config/__init__.py` |
-| Wizard | `src/dumclaw/onboarding/wizard.py` |
-
----
+| Web UI | `src/dumclaw/ui/web.py` |
+| Relay manager | `src/dumclaw/network/relay_manager.py` |
+| NIP-46 client | `src/dumclaw/network/nip46_client.py` |
+| Skills | `src/dumclaw/skills/` |
+| QR setup | `src/dumclaw/onboarding/wizard.py` |
 
 ## Important Patterns
 
-### NIP-46 Bunker
+### NIP-46 Bunker Connection
 ```python
 from dumclaw.network.nip46_client import connect_to_bunker
 
-bunker = await connect_to_bunker(bunker_pubkey, passphrase, relays)
+# Connect to bunker with saved config
+bunker = await connect_to_bunker(
+    bunker_pubkey,
+    bunker_secret,
+    relays  # list of relay URLs
+)
 if bunker:
     user_pubkey = await bunker.get_public_key()
     signed_event = await bunker.sign_event(event_json)
     await bunker.disconnect()
-```
-
-### Tool Calling (Ollama 2024-2026)
-```python
-from dumclaw.skills import get_tools_functions, initialize_skills
-
-initialize_skills()
-tools = get_tools_functions()  # Returns Python functions with signatures
-client.chat(model="qwen3:8b", messages=messages, tools=tools)
 ```
 
 ### Skill Execution
@@ -152,43 +136,30 @@ if result.success:
     print(result.message)
 ```
 
-### Config
+### Config Access
 ```python
 from dumclaw.config import Config
 
 config = Config.load()
 config.set("security.admin_npub", npub_value)
 config.save()
+
+value = config.get("signing.bunker_pubkey")
 ```
 
----
+## Debugging Tips
 
-## Debugging
-
-- **WebSocket closes**: Check `websockets.exceptions.ConnectionClosedOK`
-- **NIP-44**: Use `nip44_encrypt()` / `nip44_decrypt()` from nostr_sdk
-- **Config location**: `~/.config/dumclaw/config.toml` and `~/.dumclaw/`
-- **Testing bunker**: Use `test_bunker_connection.py`
-- **Ollama not running**: `ollama list` to check, `ollama serve` to start
-
----
-
-## Workflow
-
-1. **Before coding**: Read `docs/ongoing.md` to know what's happening
-2. **Implement**: Work in `src/dumclaw/`
-3. **Lint**: Run `ruff check src/ --fix`
-4. **Test**: Test manually before marking done
-5. **Done**: Update `docs/ongoing.md` → move to `docs/build.md`
-
----
+- WebSocket errors: Check `websockets.exceptions.ConnectionClosedOK`
+- NIP-44 encryption: Use `nip44_encrypt()` / `nip44_decrypt()` from nostr_sdk
+- Relay connections: Use `test_bunker_connection.py` for NIP-46 debugging
+- Config issues: Check `~/.config/dumclaw/config.toml` and `~/.dumclaw/`
 
 ## Documentation
 
 | File | Purpose |
 |------|---------|
-| `docs/ongoing.md` | Current work, testing, findings |
-| `docs/build.md` | Confirmed working features |
-| `docs/planning.md` | Backlog, future ideas |
-| `docs/ollama.md` | Ollama integration reference |
+| `docs/ongoing.md` | Current task status |
+| `docs/build.md` |  source of truth |
+| `docs/planning.md` | future implementation plan forward|
+| `docs/WHY_DUMCLAW.md` | Project philosophy |
 | `VISION.md` | Gerald as portable identity |

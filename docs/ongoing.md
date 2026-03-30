@@ -34,3 +34,6 @@
 
 - granite4:350m-h and granite4:1b-h work with tool calling (h = hybrid mode)
 - qwen3.5:9b has model bug with kwargs naming
+
+
+## Done but **Not** tested by user

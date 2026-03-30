@@ -14,6 +14,9 @@ from typing import Any
 import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse
+from nostr_sdk import SecretKey
+
+from dumclaw.config import Config
 
 
 class TierMode(Enum):
@@ -416,8 +419,8 @@ class DumclawWeb:
         @self.app.get("/api/logs")
         async def get_logs():
             logs = self.logs[-50:]
-            errors = [l for l in logs if l.get("level") in ("ERROR", "WARN")]
-            others = [l for l in logs if l.get("level") not in ("ERROR", "WARN")]
+            errors = [log for log in logs if log.get("level") in ("ERROR", "WARN")]
+            others = [log for log in logs if log.get("level") not in ("ERROR", "WARN")]
             return JSONResponse({"logs": errors + others})
 
         @self.app.get("/api/npubs")
