@@ -36,7 +36,7 @@ class SetAdminSkill(BaseSkill):
         return ["npub"]
 
     async def execute(self, **kwargs) -> SkillResult:
-        """Set admin npub."""
+        """Set admin npub with bunker permission if needed."""
         npub = kwargs.get("npub")
 
         if not npub:
@@ -65,6 +65,27 @@ class SetAdminSkill(BaseSkill):
             )
 
         config = Config.load()
+        signing_mode = config.get("signing.mode", "bot_keys")
+
+        if signing_mode == "nip46":
+            bunker_pubkey = config.get("signing.bunker_pubkey")
+            bunker_secret = config.get("signing.bunker_secret")
+
+            if bunker_pubkey:
+                from ..network.nip46_client import connect_to_bunker
+
+                bunker = await connect_to_bunker(bunker_pubkey, bunker_secret)
+                if bunker:
+                    approved, message = await bunker.save_admin_key(npub)
+                    await bunker.disconnect()
+
+                    if not approved:
+                        return SkillResult(
+                            success=False,
+                            message=f"Bunker denied: {message}. Hint: Check your bunker app for permission.",
+                            error="bunker_denied",
+                        )
+
         config.set("security.admin_npub", npub)
         config.save()
 

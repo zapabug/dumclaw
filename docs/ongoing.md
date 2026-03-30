@@ -75,3 +75,8 @@
 - DMs can only be sent to follows (contacts from Kind 3)
 - All Nostr actions confirmed with "Done!" and hints
 - Updated system prompts with NOSTR RULES section
+- Added bunker permission for admin_npub:
+  - Nip46Client.save_admin_key() method for requesting bunker permission
+  - SetAdminSkill requests bunker approval before saving admin_npub
+  - Prevents prompt injection attacks
+  - Bot keys mode bypasses bunker permission

@@ -9,7 +9,7 @@ Implements:
   - NIP-44 padding
 
 Only *decryption* is implemented — Gerald only needs to read
-incoming messages, not encrypt outgoing ones (replies use NIP-04).
+incoming messages, not encrypt outgoing ones (replies use NIP-04). **needs atention allways use nip44**
 """
 
 import base64

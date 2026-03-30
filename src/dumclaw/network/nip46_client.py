@@ -251,6 +251,32 @@ class Nip46Client:
             print(f"Failed to send DM: {e}")
             return False
 
+    async def save_admin_key(self, npub: str) -> tuple[bool, str]:
+        """
+        Request permission from bunker to save admin_npub.
+
+        The bunker acts as a gatekeeper - it must approve before Dumclaw
+        can save the admin_npub locally. This prevents prompt injection attacks.
+
+        Args:
+            npub: The npub to set as admin (user provides this)
+
+        Returns:
+            Tuple of (approved, message)
+            - (True, "Approved") if bunker allows the save
+            - (False, reason) if bunker denies
+        """
+        try:
+            response = await self._send_request("save_admin_key", [npub])
+
+            if response.result == "approved":
+                return True, "Bunker approved admin_npub save"
+
+            return False, response.error or "Bunker denied admin_npub save"
+
+        except Exception as e:
+            return False, f"Bunker request failed: {e}"
+
     async def disconnect(self):
         """Disconnect from relays."""
         if self._connected:
