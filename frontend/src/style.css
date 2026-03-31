@@ -40,6 +40,7 @@ body {
     overflow-x: hidden;
 }
 
+/* Scanline effect */
 body::before {
     content: '';
     position: fixed;
@@ -58,6 +59,31 @@ body::before {
     z-index: 9999;
 }
 
+/* Bottom ambient gradient bar */
+body::after {
+    content: '';
+    position: fixed;
+    left: 0;
+    right: 0;
+    height: 5px;
+    bottom: 0;
+    z-index: 1000;
+    transition: background 0.5s ease;
+}
+
+/* Tier-specific bottom ambient lighting */
+body.tier-dum::after {
+    background: linear-gradient(90deg, transparent, var(--ambient-dum), transparent);
+}
+
+body.tier-agent::after {
+    background: linear-gradient(90deg, transparent, var(--ambient-agent), transparent);
+}
+
+body.tier-pro::after {
+    background: linear-gradient(90deg, transparent, var(--ambient-pro), transparent);
+}
+
 .container {
     max-width: 1400px;
     margin: 0 auto;
@@ -70,6 +96,29 @@ body::before {
     padding: 20px;
     border: 1px solid var(--border);
     background: linear-gradient(180deg, var(--bg-panel) 0%, var(--bg-dark) 100%);
+    position: relative;
+}
+
+.header::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 3px;
+    z-index: 10;
+}
+
+body.tier-dum .header::before {
+    background: linear-gradient(90deg, transparent, var(--ambient-dum), transparent);
+}
+
+body.tier-agent .header::before {
+    background: linear-gradient(90deg, transparent, var(--ambient-agent), transparent);
+}
+
+body.tier-pro .header::before {
+    background: linear-gradient(90deg, transparent, var(--ambient-pro), transparent);
 }
 
 .header h1 {
@@ -106,36 +155,6 @@ body.tier-pro .main-grid .panel {
     border-color: rgba(201, 122, 58, 0.3);
 }
 
-body.tier-dum::before {
-    top: 0;
-    background: linear-gradient(90deg, transparent, var(--ambient-dum), transparent);
-}
-
-body.tier-dum::after {
-    bottom: 0;
-    background: linear-gradient(90deg, transparent, var(--ambient-dum), transparent);
-}
-
-body.tier-agent::before {
-    top: 0;
-    background: linear-gradient(90deg, transparent, var(--ambient-agent), transparent);
-}
-
-body.tier-agent::after {
-    bottom: 0;
-    background: linear-gradient(90deg, transparent, var(--ambient-agent), transparent);
-}
-
-body.tier-pro::before {
-    top: 0;
-    background: linear-gradient(90deg, transparent, var(--ambient-pro), transparent);
-}
-
-body.tier-pro::after {
-    bottom: 0;
-    background: linear-gradient(90deg, transparent, var(--ambient-pro), transparent);
-}
-
 .status-bar {
     display: flex;
     justify-content: space-between;
@@ -151,6 +170,10 @@ body.tier-pro::after {
     display: flex;
     align-items: center;
     gap: 8px;
+}
+
+.status-text {
+    color: var(--text-primary);
 }
 
 .startup-dot {
