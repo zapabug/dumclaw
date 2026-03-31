@@ -30,6 +30,7 @@ class ClientRelay:
         self._running = False
         self._tasks: list[asyncio.Task] = []
         self._handlers: list[Callable] = []
+        self._relay_status: dict[str, dict] = {}
 
     def add_handler(self, handler: Callable):
         """Add an event handler (callback for received DMs)."""
@@ -51,6 +52,7 @@ class ClientRelay:
             try:
                 if npub.startswith("npub1"):
                     from nostr_sdk import PublicKey
+
                     npub_hex = PublicKey.from_bech32(npub).to_hex()
                 else:
                     npub_hex = npub
@@ -74,6 +76,7 @@ class ClientRelay:
         if npub.startswith("npub1"):
             try:
                 from nostr_sdk import PublicKey
+
                 return PublicKey.from_bech32(npub).to_hex()
             except Exception:
                 return None
@@ -101,16 +104,21 @@ class ClientRelay:
 
     async def _listen_on_relay(self, relay: str) -> None:
         """Listen for DMs on a single relay."""
+        relay_url = relay.rstrip("/")
+        self._relay_status[relay_url] = {"connected": False, "error": None}
+
         try:
             import websockets
 
             dumclaw_hex = self._get_dumclaw_pubkey()
             if not dumclaw_hex:
                 print(f"[ClientRelay] No Dumclaw pubkey configured for {relay}")
+                self._relay_status[relay_url]["error"] = "No pubkey"
                 return
 
-            relay_url = relay.rstrip("/")
             async with websockets.connect(relay_url, ping_interval=None) as ws:
+                self._relay_status[relay_url]["connected"] = True
+                self._relay_status[relay_url]["error"] = None
                 since_time = int(time.time()) - 3600
                 sub_id = f"dm_{int(time.time())}"
 
@@ -156,7 +164,9 @@ class ClientRelay:
 
                         for handler in self._handlers:
                             try:
-                                await handler(sender, decrypted or encrypted_content, decrypted is not None)
+                                await handler(
+                                    sender, decrypted or encrypted_content, decrypted is not None
+                                )
                             except Exception as e:
                                 print(f"[ClientRelay] Handler error: {e}")
 
@@ -165,6 +175,8 @@ class ClientRelay:
 
         except Exception as e:
             print(f"[ClientRelay] Relay {relay} error: {e}")
+            self._relay_status[relay_url]["connected"] = False
+            self._relay_status[relay_url]["error"] = str(e)
             await asyncio.sleep(2)
 
     async def start(self) -> None:
@@ -191,12 +203,12 @@ class ClientRelay:
         print("[ClientRelay] Stopped")
 
     def get_status(self) -> dict:
-        """Get connection status."""
-        return {
-            "running": self._running,
-            "relays": self.relays,
-            "handlers": len(self._handlers),
-        }
+        """Get connection status per relay."""
+        result = {}
+        for relay in self.relays:
+            url = relay.rstrip("/")
+            result[url] = self._relay_status.get(url, {"connected": False, "error": None})
+        return result
 
 
 _client_relay: ClientRelay | None = None

@@ -243,9 +243,15 @@ class Nip46Client:
         event = builder.build(self.temp_pubkey).sign_with_keys(self.local_keys)
         event_json = json.loads(event.as_json())
 
-        # Subscribe to response
+        # Subscribe to response - use recent time window to catch bunker response
         since_time = int(time.time())
         sub_id = f"req_{since_time}"
+
+        # Close any existing subscription to this ID first
+        await self._ws.send(json.dumps(["CLOSE", sub_id]))
+        await asyncio.sleep(0.1)
+
+        # Fresh subscription with time window back a bit
         await self._ws.send(
             json.dumps(
                 [
@@ -254,11 +260,12 @@ class Nip46Client:
                     {
                         "kinds": [NIP46_KIND],
                         "#p": [self.temp_pubkey.to_hex()],
-                        "since": since_time,
+                        "since": since_time - 5,  # Go back 5s to catch response
                     },
                 ]
             )
         )
+        await asyncio.sleep(0.2)
 
         # Send event
         await self._ws.send(json.dumps(["EVENT", event_json]))
