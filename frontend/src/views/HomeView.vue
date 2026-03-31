@@ -203,6 +203,9 @@ function switchModel(modelName: string) {
 
 <template>
   <div class="container" :class="tierClass">
+    <!-- Top ambient bar (viewport-fixed) -->
+    <div class="ambient-bar top" :class="tierClass"></div>
+
     <!-- Header -->
     <header class="header">
       <h1>DUMCLAW</h1>

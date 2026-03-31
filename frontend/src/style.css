@@ -84,6 +84,29 @@ body.tier-pro::after {
     background: linear-gradient(90deg, transparent, var(--ambient-pro), transparent);
 }
 
+/* Top ambient bar (viewport-fixed) */
+.ambient-bar.top {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 5px;
+    z-index: 1000;
+    pointer-events: none;
+}
+
+.ambient-bar.top.tier-dum {
+    background: linear-gradient(90deg, transparent, var(--ambient-dum), transparent);
+}
+
+.ambient-bar.top.tier-agent {
+    background: linear-gradient(90deg, transparent, var(--ambient-agent), transparent);
+}
+
+.ambient-bar.top.tier-pro {
+    background: linear-gradient(90deg, transparent, var(--ambient-pro), transparent);
+}
+
 .container {
     max-width: 1400px;
     margin: 0 auto;
@@ -96,29 +119,6 @@ body.tier-pro::after {
     padding: 20px;
     border: 1px solid var(--border);
     background: linear-gradient(180deg, var(--bg-panel) 0%, var(--bg-dark) 100%);
-    position: relative;
-}
-
-.header::before {
-    content: '';
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    height: 3px;
-    z-index: 10;
-}
-
-body.tier-dum .header::before {
-    background: linear-gradient(90deg, transparent, var(--ambient-dum), transparent);
-}
-
-body.tier-agent .header::before {
-    background: linear-gradient(90deg, transparent, var(--ambient-agent), transparent);
-}
-
-body.tier-pro .header::before {
-    background: linear-gradient(90deg, transparent, var(--ambient-pro), transparent);
 }
 
 .header h1 {
