@@ -200,13 +200,17 @@ Tools may be grouped into **skills**.
 
 Skills represent higher-level capabilities composed of multiple tools.
 
-Examples:
+Core skills:
 
-* weather skill
-* contacts skill
-* publishing skill
-* memory skill
-* payment skill
+* send_dm - Send encrypted direct messages
+* reply_dm - Reply to incoming DMs
+* post_note - Publish public notes
+* memory_search - Search stored memories (admin only)
+* memory_store - Store new memories (admin only)
+* set_admin_npub - Set admin npub via Amber approval
+* add_allowed_npub - Add trusted sender (admin only)
+* remove_allowed_npub - Remove trusted sender (admin only)
+* list_allowed_npubs - List trusted senders (admin only)
 
 Skills allow the agent to expand its capabilities without modifying the core runtime.
 

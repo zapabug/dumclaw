@@ -29,9 +29,15 @@
 - Works with: qwen3:8b, qwen3.5:2b, qwen3.5:9b, granite4:350m-h, granite4:1b-h
 
 ### Skills Module ✅
-- `set_admin_npub` - Amber-approved admin setting
-- `send_dm` - Send encrypted DMs via bunker
-- Registry pattern with `BaseSkill` class
+- `send_dm` - Send encrypted DMs via bunker (anyone)
+- `reply_dm` - Reply to DM (anyone)
+- `post_note` - Post public note (anyone)
+- `set_admin_npub` - Amber-approved admin setting (anyone)
+- `memory_search` - Search memories (admin only)
+- `memory_store` - Store memory (admin only)
+- `add_allowed_npub` - Add allowed npub (admin only)
+- `remove_allowed_npub` - Remove allowed npub (admin only)
+- `list_allowed_npubs` - List allowed npubs (admin only)
 
 ---
 
