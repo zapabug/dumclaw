@@ -8,6 +8,55 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..config import Config
+
+
+def is_admin(npub: str) -> bool:
+    """Check if an npub is the admin."""
+    config = Config.load()
+    admin_npub = config.get("security.admin_npub")
+    if not admin_npub or not npub:
+        return False
+
+    if npub.startswith("npub1") and admin_npub.startswith("npub1"):
+        return npub == admin_npub
+
+    try:
+        from nostr_sdk import PublicKey
+        npub_hex = PublicKey.parse(npub).to_hex()
+        admin_hex = PublicKey.parse(admin_npub).to_hex()
+        return npub_hex.lower() == admin_hex.lower()
+    except Exception:
+        return False
+
+
+def is_allowed(npub: str) -> bool:
+    """Check if an npub is admin or in allowed list."""
+    if is_admin(npub):
+        return True
+
+    config = Config.load()
+    allowed_npubs = config.get("security.allowed_npubs", [])
+    if not allowed_npubs:
+        return False
+
+    if not isinstance(allowed_npubs, list):
+        allowed_npubs = [allowed_npubs]
+
+    for allowed in allowed_npubs:
+        if npub == allowed:
+            return True
+        try:
+            from nostr_sdk import PublicKey
+            npub_hex = PublicKey.parse(npub).to_hex()
+            allowed_hex = PublicKey.parse(allowed).to_hex()
+            if npub_hex.lower() == allowed_hex.lower():
+                return True
+        except Exception:
+            pass
+
+    return False
+
 
 @dataclass
 class SkillResult:
@@ -52,6 +101,8 @@ class BaseSkill(ABC):
     like sending DMs, searching memories, etc.
     """
 
+    _admin_only: bool = False
+
     @property
     @abstractmethod
     def name(self) -> str:
@@ -76,6 +127,11 @@ class BaseSkill(ABC):
             SkillResult with success status and message
         """
         pass
+
+    @property
+    def admin_only(self) -> bool:
+        """Whether this skill can only be used by admin."""
+        return self._admin_only
 
     def get_definition(self) -> SkillDefinition:
         """Get the skill definition for LLM tool calling."""

@@ -8,6 +8,14 @@ like sending DMs, searching memories, etc.
 import asyncio
 from typing import Any
 
+from .admin import (
+    AddAllowedNpubSkill,
+    ListAllowedNpubsSkill,
+    RemoveAllowedNpubSkill,
+    get_add_allowed_npub_skill,
+    get_list_allowed_npub_skill,
+    get_remove_allowed_npub_skill,
+)
 from .base import BaseSkill, SkillResult
 from .dm import DMSkill, get_dm_skill
 from .memory import (
@@ -15,6 +23,12 @@ from .memory import (
     MemoryStoreSkill,
     get_memory_search_skill,
     get_memory_store_skill,
+)
+from .nostr import (
+    PostNoteSkill,
+    ReplyToDMSkill,
+    get_post_note_skill,
+    get_reply_dm_skill,
 )
 from .set_admin import SetAdminSkill, get_set_admin_skill
 
@@ -114,6 +128,11 @@ def initialize_skills():
     register_skill(get_set_admin_skill())
     register_skill(get_memory_search_skill())
     register_skill(get_memory_store_skill())
+    register_skill(get_reply_dm_skill())
+    register_skill(get_post_note_skill())
+    register_skill(get_add_allowed_npub_skill())
+    register_skill(get_remove_allowed_npub_skill())
+    register_skill(get_list_allowed_npub_skill())
     get_tools_functions()
 
 
@@ -128,6 +147,16 @@ __all__ = [
     "MemoryStoreSkill",
     "get_memory_search_skill",
     "get_memory_store_skill",
+    "ReplyToDMSkill",
+    "PostNoteSkill",
+    "get_reply_dm_skill",
+    "get_post_note_skill",
+    "AddAllowedNpubSkill",
+    "RemoveAllowedNpubSkill",
+    "ListAllowedNpubsSkill",
+    "get_add_allowed_npub_skill",
+    "get_remove_allowed_npub_skill",
+    "get_list_allowed_npub_skill",
     "register_skill",
     "get_skill",
     "get_all_skills",

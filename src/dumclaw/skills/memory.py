@@ -11,6 +11,8 @@ from .base import BaseSkill, SkillResult
 
 
 class MemorySearchSkill(BaseSkill):
+    _admin_only = True
+
     @property
     def name(self) -> str:
         return "memory_search"
@@ -68,6 +70,8 @@ class MemorySearchSkill(BaseSkill):
 
 
 class MemoryStoreSkill(BaseSkill):
+    _admin_only = True
+
     @property
     def name(self) -> str:
         return "memory_store"
