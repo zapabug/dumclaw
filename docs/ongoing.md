@@ -42,6 +42,15 @@
 - ✅ Nostr marked done when 1+ relays connect
 - ✅ Ollama check as final step
 - ✅ Shows "ALL SYSTEMS CHECK ✓" when complete
+
+### Session Management (On-Demand)
+- ✅ Added `session` config (mode: on_demand/always_on, idle_timeout, keep_warm)
+- ✅ Created `SessionManager` class with state machine (IDLE → WARMING → ACTIVE → COOLING)
+- ✅ Added session API endpoints: GET/POST /api/session
+- ✅ Added WebSocket session state updates
+- ✅ Added CSS for session dot morphing (dot-idle, dot-active, dot-warming, dot-cooling)
+- ✅ Added morphing text classes (morph-idle, morph-active, morph-warming, morph-cooling)
+- ✅ Added CLI commands: `dumclaw session status/start/stop/mode`
 - ⚠️ Needs testing
 
 ## Needs Testing

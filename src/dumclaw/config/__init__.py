@@ -68,6 +68,11 @@ DEFAULT_CONFIG = {
         "port": 8080,
         "enabled": True,
     },
+    "session": {
+        "mode": "on_demand",  # "always_on" | "on_demand"
+        "idle_timeout_seconds": 300,  # 5 min default
+        "keep_warm_seconds": 60,  # Grace period before full unload
+    },
     "paths": {
         "data_dir": "~/.dumclaw/data",
         "workspace_dir": "~/.dumclaw/workspace",

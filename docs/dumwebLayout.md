@@ -6,7 +6,7 @@ DUMCLAW Web UI - Visual Layout
 └─────────────────────────────────────────────────────────────────┘
 ┌─────────────────────────────────────────────────────────────────┐
 │  STATUS BAR                                                      │
-│  ● LISTENING  │  TIER: DUM  │  UP: 0h 0m 0s                  │
+│  ● SESSION IDLE/ACTIVE/LOADING  │  TIER: DUM  │  UP: 0h 0m 0s  │
 └─────────────────────────────────────────────────────────────────┘
 ┌─────────────────────────────────────────────────────────────────┐
 │  MAIN GRID                                                       │
@@ -55,6 +55,9 @@ DUMCLAW Web UI - Visual Layout
 └─────────────────────────────────────────────────────────────────┘
 API Endpoints
 GET  /api/status           → Current status (model, tier, uptime)
+GET  /api/session          → Current session state
+POST /api/session/start    → Start session (load model)
+POST /api/session/stop     → Stop session (unload model)
 GET  /api/models           → Available Ollama models (filtered by tier)
 POST /api/models/switch    → Switch model (saves to tier-specific key) ✅
 POST /api/message          → Send message to LLM ✅

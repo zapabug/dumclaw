@@ -61,6 +61,13 @@ def main():
     web_parser.add_argument("--port", type=int, default=8080, help="Web port")
     web_parser.add_argument("--host", default="localhost", help="Web host")
 
+    # session command
+    session_parser = subparsers.add_parser("session", help="Session management")
+    session_parser.add_argument(
+        "action", choices=["status", "start", "stop", "mode"], help="Session action"
+    )
+    session_parser.add_argument("value", nargs="?", help="Value for mode (on_demand/always_on)")
+
     # signer command (NIP-46 remote signer)
     signer_parser = subparsers.add_parser("signer", help="NIP-46 remote signer management")
     signer_subparsers = signer_parser.add_subparsers(dest="signer_action", help="Signer actions")
@@ -171,6 +178,32 @@ def main():
         from dumclaw.ui.web import start_web
 
         start_web(host=args.host, port=args.port)
+    elif cmd == "session":
+        from dumclaw.config import Config
+        from dumclaw.runtime.session import get_session_manager
+
+        config = Config.load()
+        manager = get_session_manager(config)
+
+        if args.action == "status":
+            print(f"Session State: {manager.get_state_value().upper()}")
+            print(f"Mode: {manager.mode}")
+            print(f"Idle Timeout: {manager.idle_timeout}s")
+        elif args.action == "start":
+            import asyncio
+            asyncio.run(manager.start_session())
+            print(f"Session started: {manager.get_state_value()}")
+        elif args.action == "stop":
+            import asyncio
+            asyncio.run(manager.end_session())
+            print(f"Session stopped: {manager.get_state_value()}")
+        elif args.action == "mode":
+            if args.value:
+                config.set("session.mode", args.value)
+                config.save()
+                print(f"Session mode set to: {args.value}")
+            else:
+                print(f"Current mode: {manager.mode}")
     elif cmd == "signer":
         import asyncio
         import json

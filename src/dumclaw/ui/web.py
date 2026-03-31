@@ -371,6 +371,26 @@ class DumclawWeb:
         async def get_status():
             return self._get_status_json()
 
+        @self.app.get("/api/session")
+        async def get_session():
+            from dumclaw.runtime.session import get_session_manager
+            manager = get_session_manager()
+            return {"state": manager.get_state_value()}
+
+        @self.app.post("/api/session/start")
+        async def start_session():
+            from dumclaw.runtime.session import get_session_manager
+            manager = get_session_manager()
+            success = await manager.start_session()
+            return {"success": success, "state": manager.get_state_value()}
+
+        @self.app.post("/api/session/stop")
+        async def stop_session():
+            from dumclaw.runtime.session import get_session_manager
+            manager = get_session_manager()
+            success = await manager.end_session()
+            return {"success": success, "state": manager.get_state_value()}
+
         @self.app.get("/api/relays")
         async def get_relays():
             return self._get_relays_json()
@@ -945,6 +965,20 @@ class DumclawWeb:
                 tier = msg.get("tier", "dum")
                 self.tier = TierMode(tier.lower())
                 await ws.send_json({"action": "tier_changed", "tier": self.tier.value})
+            elif action == "session_start":
+                from dumclaw.runtime.session import get_session_manager
+                manager = get_session_manager()
+                await manager.start_session()
+                await ws.send_json(manager.get_websocket_update())
+            elif action == "session_stop":
+                from dumclaw.runtime.session import get_session_manager
+                manager = get_session_manager()
+                await manager.end_session()
+                await ws.send_json(manager.get_websocket_update())
+            elif action == "session_state":
+                from dumclaw.runtime.session import get_session_manager
+                manager = get_session_manager()
+                await ws.send_json(manager.get_websocket_update())
         except json.JSONDecodeError:
             pass
 
@@ -1773,6 +1807,63 @@ Privacy shield is active.""",
         .startup-dot.error {{
             background: var(--red);
             box-shadow: 0 0 10px var(--red-glow);
+        }}
+
+        /* Session Dot */
+        .session-dot {{
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            display: inline-block;
+            margin-right: 8px;
+            vertical-align: middle;
+        }}
+
+        .session-dot.dot-idle {{
+            background: var(--gold);
+            opacity: 0.6;
+        }}
+
+        .session-dot.dot-active {{
+            background: var(--green);
+            box-shadow: 0 0 10px var(--green-glow);
+            animation: pulse-dot 1.5s ease-in-out infinite;
+        }}
+
+        .session-dot.dot-warming {{
+            background: var(--gold);
+            box-shadow: 0 0 10px var(--gold);
+            animation: pulse-dot 0.5s ease-in-out infinite;
+        }}
+
+        .session-dot.dot-cooling {{
+            background: var(--text-dim);
+            opacity: 0.4;
+        }}
+
+        /* Session Text Morphing */
+        .morph-idle {{
+            color: var(--text-dim);
+        }}
+
+        .morph-active {{
+            color: var(--green);
+            text-shadow: 0 0 8px var(--green-glow);
+        }}
+
+        .morph-warming {{
+            color: var(--gold);
+            animation: blink-text 0.5s ease-in-out infinite;
+        }}
+
+        .morph-cooling {{
+            color: var(--text-dim);
+            opacity: 0.6;
+        }}
+
+        @keyframes blink-text {{
+            0%, 100% {{ opacity: 1; }}
+            50% {{ opacity: 0.3; }}
         }}
 
         @keyframes pulse-dot {{
@@ -2649,8 +2740,8 @@ Privacy shield is active.""",
         <!-- Status Bar -->
         <div class="status-bar">
             <div class="status-item">
-                <span class="startup-dot listening" id="status-dot"></span>
-                <span id="status-text">LISTENING</span>
+                <span class="session-dot dot-idle" id="session-dot"></span>
+                <span class="morph-idle" id="session-text">SESSION IDLE</span>
             </div>
             <div class="status-item">
                 <span>TIER: <span id="current-tier">DUM</span></span>
@@ -2888,6 +2979,8 @@ Privacy shield is active.""",
                         addMessage('assistant', msg.response.content);
                     }} else if (msg.action === 'startup') {{
                         updateStartup(msg.items);
+                    }} else if (msg.action === 'session_state') {{
+                        applySessionState(msg.state);
                     }}
                 }} catch (e) {{}}
             }};
@@ -2936,6 +3029,35 @@ Privacy shield is active.""",
             document.querySelectorAll('.mode-btn').forEach(btn => {{
                 btn.classList.toggle('active', btn.dataset.tier === data.tier);
             }});
+        }}
+
+        // Session State
+        const SESSION_STYLES = {{
+            idle:    {{ dotClass: 'dot-idle',    textClass: 'morph-idle',    label: 'SESSION IDLE' }},
+            active:  {{ dotClass: 'dot-active',  textClass: 'morph-active',  label: 'SESSION ACTIVE' }},
+            warming: {{ dotClass: 'dot-warming', textClass: 'morph-warming', label: 'LOADING...' }},
+            cooling: {{ dotClass: 'dot-cooling', textClass: 'morph-cooling', label: 'UNLOADING...' }},
+        }};
+
+        function applySessionState(state) {{
+            const style = SESSION_STYLES[state];
+            if (!style) return;
+
+            const dot = document.getElementById('session-dot');
+            const text = document.getElementById('session-text');
+
+            if (dot) {{
+                dot.className = 'session-dot ' + style.dotClass;
+            }}
+            if (text) {{
+                text.className = 'status-text ' + style.textClass;
+                text.textContent = style.label;
+            }}
+        }}
+
+        // Request session state on connect
+        if (ws && ws.readyState === WebSocket.OPEN) {{
+            ws.send(JSON.stringify({{ action: 'session_state' }}));
         }}
 
         // Npub Toggle

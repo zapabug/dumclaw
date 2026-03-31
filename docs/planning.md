@@ -24,6 +24,7 @@
 | Cloud Settings | ✅ Done | Routstr default, custom endpoint config |
 | Chat Processing | ✅ Done | Direct Ollama fallback when no agent |
 | Relay Config | ✅ Done | Loads from config, hides panel if empty |
+| Session Management | ✅ Done | On-demand with morphing text |
 
 ---
 
