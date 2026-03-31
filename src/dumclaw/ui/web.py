@@ -1559,7 +1559,51 @@ Privacy shield is active.""",
             for job in self.cron_jobs
         ]
 
-    # Legacy HTML method removed - Vue frontend now serves from frontend/dist/
+    def run(self):
+        """Run the web server."""
+        from dumclaw.network.client_relay import start_client_relay, stop_client_relay
+
+        async def start_relays():
+            try:
+                print("[Relay] Starting relay manager...")
+                self._relay_manager = await start_client_relay()
+                if self._relay_manager:
+                    self._relay_manager.add_handler(self._on_relay_event)
+                    self.log("INFO", "Relay manager started - listening for events")
+                    for url in list(self._relay_manager.relays):
+                        if url not in self.relays:
+                            self.relays[url] = RelayStatus(url)
+                    await asyncio.sleep(2)
+                    any_connected = False
+                    for url, conn in self._relay_manager.get_status().items():
+                        if conn.get("connected"):
+                            any_connected = True
+                            self.relays[url].connected = True
+                            self.log("INFO", f"Relay connected: {url}")
+                        else:
+                            self.relays[url].connected = False
+                            self.log("WARN", f"Relay failed: {url}")
+                    if any_connected:
+                        self.update_startup_item("Checking Nostr", "done")
+                        self.add_startup_item("Ollama listening", "running")
+                        await self._check_ollama_and_complete()
+                    else:
+                        self.log("WARN", "No relays connected - Nostr unavailable")
+                else:
+                    self.log("ERROR", "Relay manager failed to start")
+            except Exception as e:
+                self.log("ERROR", f"Relay startup failed: {e}")
+
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        loop.run_until_complete(start_relays())
+
+        try:
+            self.log("INFO", f"Web UI starting on {self.host}:{self.port}")
+            uvicorn.run(self.app, host=self.host, port=self.port, log_level="info")
+        finally:
+            loop.run_until_complete(stop_client_relay())
+            self.log("INFO", "Web UI stopped")
 
 
 def start_web(host: str = "localhost", port: int = 8080, agent=None):
