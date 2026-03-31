@@ -173,9 +173,10 @@ def main():
         start_web(host=args.host, port=args.port)
     elif cmd == "signer":
         import asyncio
+        import json
 
         from dumclaw.config import Config
-        from dumclaw.network.nip46 import Nip46Signer
+        from dumclaw.network.nip46_client import connect_to_bunker, parse_bunker_uri
 
         config = Config.load()
         save_file = args.save or config.get("signing.nip46_state", "nip46_state.json")
@@ -187,42 +188,62 @@ def main():
                 uri = input().strip()
 
             async def do_connect():
-                signer = Nip46Signer()
+                parsed = parse_bunker_uri(uri)
+                if not parsed:
+                    print("Invalid bunker URI")
+                    return None
+
                 print("Connecting to remote signer...")
-                print("Watch your wallet for approval prompt...")
+                print("Watch your bunker app for approval prompt...")
 
-                if uri.startswith("bunker://"):
-                    await signer.connect_uri(uri)
-                else:
-                    await signer.connect_uri(uri)
+                client = await connect_to_bunker(
+                    bunker_pubkey=parsed.get("pubkey", ""),
+                    passphrase=parsed.get("secret"),
+                    relays=parsed.get("relays", []),
+                )
 
-                signer.save(save_file)
+                if not client:
+                    print("Failed to connect to bunker")
+                    return None
+
+                user_pubkey = client.user_pubkey
+
+                # Save state
+                with open(save_file, "w") as f:
+                    json.dump({
+                        "bunker_pubkey": parsed.get("pubkey"),
+                        "user_pubkey": user_pubkey,
+                        "relays": parsed.get("relays", []),
+                    }, f)
 
                 # Update config
                 config.set("signing.mode", "nip46")
                 config.set("signing.nip46_state", save_file)
-                config.set("agent.npub", signer.user_pubkey)
+                config.set("agent.npub", user_pubkey)
                 config.save()
 
                 print("\n✓ Connected!")
-                print(f"  User pubkey: {signer.user_pubkey}")
+                print(f"  User pubkey: {user_pubkey[:20]}...")
                 print(f"  State saved to: {save_file}")
                 print("\n  Config updated:")
                 print("    signing.mode = nip46")
-                print(f"    agent.npub = {signer.user_pubkey[:20]}...")
-                return signer
+                print(f"    agent.npub = {user_pubkey[:20]}...")
 
-            signer = asyncio.run(do_connect())
+                await client.disconnect()
+                return client
+
+            asyncio.run(do_connect())
 
         elif args.signer_action == "status":
+            import json
             from pathlib import Path
 
             if Path(save_file).exists():
-                signer = Nip46Signer.load(save_file)
+                with open(save_file) as f:
+                    state = json.load(f)
                 print("✓ Remote signer connected")
-                print(f"  User pubkey: {signer.user_pubkey}")
-                print(f"  Client PK: {signer.client_pubkey[:20]}...")
-                print(f"  Relays: {', '.join(signer.relays)}")
+                print(f"  User pubkey: {state.get('user_pubkey', 'unknown')[:20]}...")
+                print(f"  Relays: {', '.join(state.get('relays', []))}")
             else:
                 print(f"✗ No saved connection found ({save_file})")
                 print("  Run 'dumclaw signer connect' to set up")
@@ -287,23 +308,38 @@ def main():
                 print("\n✓ Connected to bunker!")
                 print(f"  Bunker pubkey: {bunker_pk}")
 
-                # Now initialize the encryption key
-                print("\nInitializing encryption key in bunker...")
-                from dumclaw.network.nip46 import Nip46Signer
+                # Now connect via NIP-46 to get user pubkey
+                print("\nFetching user pubkey from bunker...")
+                from dumclaw.network import connect_to_bunker
 
-                signer = Nip46Signer()
-                signer._keys = setup.keys
-                signer._remote_pubkey = bunker_pk
-                signer._connected = True
-                signer.relays = setup.state.relays
+                async def get_user_pubkey():
+                    client = await connect_to_bunker(
+                        bunker_pubkey=bunker_pk,
+                        relays=setup.state.relays,
+                    )
+                    user_pk = client.user_pubkey if client else None
+                    await client.disconnect() if client else None
+                    return user_pk
 
-                asyncio.run(signer.set_encryption_key())
+                user_pubkey = asyncio.run(get_user_pubkey())
 
-                signer.save(str(setup.state_dir / "nip46_connection.json"))
+                if user_pubkey:
+                    print(f"  User pubkey: {user_pubkey[:20]}...")
+
+                # Save connection state
+                state_file = setup.state_dir / "nip46_connection.json"
+                import json
+                with open(state_file, "w") as f:
+                    json.dump({
+                        "bunker_pubkey": bunker_pk,
+                        "user_pubkey": user_pubkey,
+                        "relays": setup.state.relays,
+                    }, f)
 
                 # Update config
                 config.set("signing.mode", "nip46")
-                config.set("signing.nip46_state", str(setup.state_dir / "nip46_connection.json"))
+                config.set("signing.nip46_state", str(state_file))
+                config.set("agent.npub", user_pubkey)
                 config.save()
 
                 print("\n✓ Encryption key initialized!")

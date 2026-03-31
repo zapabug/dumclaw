@@ -844,7 +844,9 @@ class DumclawWeb:
         @self.app.post("/api/setup/complete")
         async def complete_setup():
             """Complete the setup by initializing encryption key in bunker."""
-            from dumclaw.network.nip46 import Nip46Signer
+            import json
+
+            from dumclaw.network import connect_to_bunker
             from dumclaw.setup.flow import SetupFlow
 
             setup = SetupFlow()
@@ -853,19 +855,26 @@ class DumclawWeb:
             if not setup.state or not setup.state.bunker_pubkey:
                 return JSONResponse({"success": False, "error": "Not connected to bunker"})
 
-            # Create signer from setup state
-            signer = Nip46Signer()
-            signer._keys = setup.keys
-            signer._remote_pubkey = setup.state.bunker_pubkey
-            signer._connected = True
-            signer.relays = setup.state.relays
-
-            # Generate and store encryption key
             try:
-                await signer.set_encryption_key()
+                client = await connect_to_bunker(
+                    bunker_pubkey=setup.state.bunker_pubkey,
+                    relays=setup.state.relays,
+                )
 
-                # Save the connection state
-                signer.save(str(setup.state_dir / "nip46_connection.json"))
+                user_pubkey = client.user_pubkey if client else None
+                await client.disconnect() if client else None
+
+                if not user_pubkey:
+                    return JSONResponse({"success": False, "error": "Failed to get user pubkey"})
+
+                # Save connection state
+                state_file = setup.state_dir / "nip46_connection.json"
+                with open(state_file, "w") as f:
+                    json.dump({
+                        "bunker_pubkey": setup.state.bunker_pubkey,
+                        "user_pubkey": user_pubkey,
+                        "relays": setup.state.relays,
+                    }, f)
 
                 return JSONResponse(
                     {"success": True, "message": "Encryption key initialized in bunker"}

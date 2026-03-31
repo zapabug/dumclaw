@@ -1,7 +1,5 @@
 from nostr_sdk import Keys
 
-from .nip46 import Nip46Signer
-
 
 class NostrKeypair:
     def __init__(self, keys: Keys):
@@ -27,11 +25,6 @@ class NostrKeypair:
 
     def get_public_key(self) -> str:
         return self.npub
-
-    def get_signer(self, bunker_uri: str | None = None) -> Nip46Signer | None:
-        if bunker_uri:
-            return Nip46Signer(self, bunker_uri)
-        return None
 
     def save(self, path: str) -> None:
         with open(path, "w") as f:

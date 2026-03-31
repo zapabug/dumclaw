@@ -1,39 +1,67 @@
 # Ongoing
 
-## Now
+## Implemented (Needs User Testing)
 
-### Testing Tool Calling (qwen3.5:9b)
-- Found issue: qwen3.5:9b wraps args as `{'kwargs': ...}` instead of `{'npub': ...}`
-- Cause: Wrapper functions had no type signatures
-- Fix: Added inspect.Signature to get_tools_functions()
-- Status: Fixed, need to restart Dumclaw and test
+### Memory System
+- ✅ Fixed encryption bug - content now encrypted with AES-256-GCM before storage
+- ✅ Added vector search using cosine similarity on embeddings
+- ✅ Created `memory_search` skill for LLM
+- ✅ Created `memory_store` skill for LLM
+- ⚠️ Needs Ollama running to test
 
-### Testing Models for Tool Calling
-| Model | Status |
-|-------|--------|
-| qwen3:8b | ✅ works |
-| qwen3.5:2b | ✅ works |
-| qwen3.5:9b | ✅ fixed (needed proper signatures) |
-| granite4:350m-h | ✅ works |
-| granite4:1b-h | ✅ works |
+### Nostr Skills
+- ✅ `send_dm` - Send encrypted DM to contact
+- ✅ `reply_dm` - Reply to specific DM (needs event ID)
+- ✅ `post_note` - Post public kind 1 note
+- ⚠️ Needs testing with actual Nostr
 
-### NIP-46 Bunker
-- Fixed: connect_to_bunker() now works (PublicKey.parse bug)
-- Fixed: _send_request() decryption (needed PublicKey, not hex string)
-- Found: some relays fail, order matters - primal.net works first
-- Next: Test reconnection after Dumclaw restart
+### Admin Skills (admin_npub only)
+- ✅ `add_allowed_npub` - Add npub to allowed list
+- ✅ `remove_allowed_npub` - Remove npub from allowed list
+- ✅ `list_allowed_npubs` - Show admin + allowed list
+- ⚠️ Needs user testing
 
-## Next
+### Network Consolidation
+- ✅ Created `client_relay.py` - unified DM listener
+- ✅ Listens to **kind 44 only** (NIP-44, modern privacy standard)
+- ✅ Filters by admin/allowed npubs
+- ✅ Removed old `dm_listener.py` and `relay_manager.py`
+- ✅ Updated `main.py` and `web.py` to use `connect_to_bunker()` directly
+- ⚠️ Needs testing with actual bunker connection
 
-- [ ] Restart Dumclaw, test set_admin_npub tool call
-- [ ] Test Paste URI flow
-- [ ] Test DM sending/receiving
-- [ ] Add set_allowed with Amber flow
+### Skills Access Control
+- ✅ `memory_search` - admin only
+- ✅ `memory_store` - admin only
+- ✅ `add_allowed_npub` - admin only
+- ✅ `remove_allowed_npub` - admin only
+- ✅ `list_allowed_npubs` - admin only
 
-## Found
+## Needs Testing
 
-- granite4:350m-h and granite4:1b-h work with tool calling (h = hybrid mode)
-- qwen3.5:9b has model bug with kwargs naming
+- [ ] Bunker connection (QR flow)
+- [ ] Bunker reconnection after restart
+- [ ] DM sending
+- [ ] DM reception (kind 44 via client_relay)
+- [ ] Memory search/store skills
+- [ ] Admin skills (add/remove allowed npubs)
+- [ ] Paste URI flow
 
+## Files Changed
 
-## Done but **Not** tested by user
+```
+src/dumclaw/
+├── network/
+│   ├── client_relay.py    # NEW - unified DM listener
+│   ├── dm_listener.py      # REMOVED
+│   ├── relay_manager.py   # REMOVED
+│   └── nip46.py          # Updated - uses connect_to_bunker
+├── skills/
+│   ├── memory.py          # NEW - memory_search, memory_store
+│   ├── admin.py           # NEW - add/remove/list allowed
+│   ├── nostr.py          # NEW - reply_dm, post_note
+│   └── base.py           # Updated - admin_only flag
+├── memory/
+│   ├── database.py        # Updated - vector search
+│   └── encrypted_store.py # Updated - actual encryption
+└── main.py               # Updated - uses connect_to_bunker
+```

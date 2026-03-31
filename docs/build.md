@@ -138,8 +138,9 @@ src/dumclaw/
 ├── network/
 │   ├── __init__.py
 │   ├── keys.py            # NostrKeypair ✅
-│   ├── nip46.py          # Nip46Signer (old) ⚠️
-│   └── nip46_client.py    # Nip46Client ✅ (Bunker.md compliant)
+│   ├── nip46.py          # NIP-46 exports ✅
+│   ├── nip46_client.py    # Nip46Client ✅
+│   └── client_relay.py    # DM listener (kind 44) ✅
 │
 ├── ui/
 │   └── web.py            # Web UI (npub toggle, VRAM graph) ✅
