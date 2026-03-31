@@ -13,7 +13,8 @@ from typing import Any
 
 import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from nostr_sdk import SecretKey
 
 from dumclaw.config import Config
@@ -103,6 +104,25 @@ class DumclawWeb:
         except Exception as e:
             self.log("WARN", f"Ollama not available: {e}")
             self.update_startup_item("Ollama listening", "error")
+
+    def _setup_vue_static(self):
+        """Setup static file serving for Vue build."""
+        from pathlib import Path
+
+        dist_path = Path(__file__).parent.parent.parent.parent / "frontend" / "dist"
+        if dist_path.exists() and dist_path.is_dir():
+            self.app.mount(
+                "/assets", StaticFiles(directory=str(dist_path / "assets")), name="assets"
+            )
+
+    def _serve_vue_or_html(self):
+        """Serve Vue build if available, otherwise fall back to embedded HTML."""
+        from pathlib import Path
+
+        dist_path = Path(__file__).parent.parent.parent.parent / "frontend" / "dist"
+        if dist_path.exists() and (dist_path / "index.html").exists():
+            return FileResponse(str(dist_path / "index.html"))
+        return HTMLResponse(self._render_control_center())
 
     def _get_dumclaw_hex(self) -> str | None:
         """Get Dumclaw's pubkey in hex format."""
@@ -363,9 +383,11 @@ class DumclawWeb:
     def _setup_routes(self):
         """Setup FastAPI routes."""
 
-        @self.app.get("/", response_class=HTMLResponse)
+        self._setup_vue_static()
+
+        @self.app.get("/")
         async def root():
-            return self._render_control_center()
+            return self._serve_vue_or_html()
 
         @self.app.get("/api/status")
         async def get_status():
@@ -374,12 +396,14 @@ class DumclawWeb:
         @self.app.get("/api/session")
         async def get_session():
             from dumclaw.runtime.session import get_session_manager
+
             manager = get_session_manager()
             return {"state": manager.get_state_value()}
 
         @self.app.post("/api/session/start")
         async def start_session():
             from dumclaw.runtime.session import get_session_manager
+
             manager = get_session_manager()
             success = await manager.start_session()
             return {"success": success, "state": manager.get_state_value()}
@@ -387,6 +411,7 @@ class DumclawWeb:
         @self.app.post("/api/session/stop")
         async def stop_session():
             from dumclaw.runtime.session import get_session_manager
+
             manager = get_session_manager()
             success = await manager.end_session()
             return {"success": success, "state": manager.get_state_value()}
@@ -913,11 +938,14 @@ class DumclawWeb:
                 # Save connection state
                 state_file = setup.state_dir / "nip46_connection.json"
                 with open(state_file, "w") as f:
-                    json.dump({
-                        "bunker_pubkey": setup.state.bunker_pubkey,
-                        "user_pubkey": user_pubkey,
-                        "relays": setup.state.relays,
-                    }, f)
+                    json.dump(
+                        {
+                            "bunker_pubkey": setup.state.bunker_pubkey,
+                            "user_pubkey": user_pubkey,
+                            "relays": setup.state.relays,
+                        },
+                        f,
+                    )
 
                 return JSONResponse(
                     {"success": True, "message": "Encryption key initialized in bunker"}
@@ -967,16 +995,19 @@ class DumclawWeb:
                 await ws.send_json({"action": "tier_changed", "tier": self.tier.value})
             elif action == "session_start":
                 from dumclaw.runtime.session import get_session_manager
+
                 manager = get_session_manager()
                 await manager.start_session()
                 await ws.send_json(manager.get_websocket_update())
             elif action == "session_stop":
                 from dumclaw.runtime.session import get_session_manager
+
                 manager = get_session_manager()
                 await manager.end_session()
                 await ws.send_json(manager.get_websocket_update())
             elif action == "session_state":
                 from dumclaw.runtime.session import get_session_manager
+
                 manager = get_session_manager()
                 await ws.send_json(manager.get_websocket_update())
         except json.JSONDecodeError:
@@ -4223,7 +4254,9 @@ Privacy shield is active.""",
                             self.log("INFO", f"Relay connected: {url}")
                         else:
                             self.relays[url].connected = False
-                            self.log("WARN", f"Relay failed: {url} - {conn.get('error', 'unknown')}")
+                            self.log(
+                                "WARN", f"Relay failed: {url} - {conn.get('error', 'unknown')}"
+                            )
                     if any_connected:
                         self.update_startup_item("Checking Nostr", "done")
                         self.add_startup_item("Ollama listening", "running")
