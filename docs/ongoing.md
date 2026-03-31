@@ -36,6 +36,14 @@
 - ✅ `remove_allowed_npub` - admin only
 - ✅ `list_allowed_npubs` - admin only
 
+### Startup Sequence (Space Launch Style)
+- ✅ Fixed broken relay import (relay_manager → client_relay)
+- ✅ Added startup items: Loading config → Checking Nostr → Ollama listening
+- ✅ Nostr marked done when 1+ relays connect
+- ✅ Ollama check as final step
+- ✅ Shows "ALL SYSTEMS CHECK ✓" when complete
+- ⚠️ Needs testing
+
 ## Needs Testing
 
 - [ ] Bunker connection (QR flow)

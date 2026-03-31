@@ -104,10 +104,24 @@ result = await asyncio.to_thread(blocking_function, arg)
 | Memory store | `src/dumclaw/memory/encrypted_store.py` |
 | Config | `src/dumclaw/config/__init__.py` |
 | Web UI | `src/dumclaw/ui/web.py` |
-| Relay manager | `src/dumclaw/network/relay_manager.py` |
+| Client relay (DM listener) | `src/dumclaw/network/client_relay.py` |
 | NIP-46 client | `src/dumclaw/network/nip46_client.py` |
 | Skills | `src/dumclaw/skills/` |
 | QR setup | `src/dumclaw/onboarding/wizard.py` |
+
+### Skills Module
+
+| Skill | Description | Access |
+|-------|-------------|--------|
+| `send_dm` | Send encrypted DM | Anyone |
+| `reply_dm` | Reply to DM | Anyone |
+| `post_note` | Post public note | Anyone |
+| `set_admin_npub` | Set admin (first time) | Anyone |
+| `memory_search` | Search memories | Admin only |
+| `memory_store` | Store memory | Admin only |
+| `add_allowed_npub` | Add allowed npub | Admin only |
+| `remove_allowed_npub` | Remove allowed npub | Admin only |
+| `list_allowed_npubs` | List allowed npubs | Admin only |
 
 ## Important Patterns
 
@@ -151,6 +165,7 @@ value = config.get("signing.bunker_pubkey")
 
 - WebSocket errors: Check `websockets.exceptions.ConnectionClosedOK`
 - NIP-44 encryption: Use `nip44_encrypt()` / `nip44_decrypt()` from nostr_sdk
+- DM listening: Use `client_relay.py` for kind 44 DMs
 - Relay connections: Use `test_bunker_connection.py` for NIP-46 debugging
 - Config issues: Check `~/.config/dumclaw/config.toml` and `~/.dumclaw/`
 
@@ -158,8 +173,10 @@ value = config.get("signing.bunker_pubkey")
 
 | File | Purpose |
 |------|---------|
-| `docs/ongoing.md` | Current task status |
-| `docs/build.md` |  source of truth |
-| `docs/planning.md` | future implementation plan forward|
+| `docs/ongoing.md` | Current task status - implementation progress |
+| `docs/build.md` | Source of truth - but only user-confirmed features |
+| `docs/planning.md` | Future implementation plan |
 | `docs/WHY_DUMCLAW.md` | Project philosophy |
 | `VISION.md` | Gerald as portable identity |
+
+> **Important:** Only add to `docs/build.md` what has been user-confirmed working. Use `docs/ongoing.md` for implementations that need testing.

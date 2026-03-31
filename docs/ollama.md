@@ -138,7 +138,73 @@ response = client.chat(
 
 ## Dumclaw Skills Integration
 
-Skills need wrapper functions for Ollama tool calling:
+### Using get_tools_functions() (Recommended)
+
+Dumclaw provides a helper to get Python functions for all registered skills:
+
+```python
+from dumclaw.skills import initialize_skills, get_tools_functions
+
+# Initialize and get tool functions
+initialize_skills()
+tools = get_tools_functions()  # Returns list of Python functions
+
+# Pass to Ollama
+response = chat(model='qwen3', messages=messages, tools=tools)
+```
+
+### Available Skills
+
+| Skill | Description | Admin Only |
+|-------|-------------|------------|
+| `send_dm` | Send encrypted DM to Nostr user | No |
+| `reply_dm` | Reply to a received DM | No |
+| `post_note` | Post a public note to Nostr | No |
+| `set_admin_npub` | Set admin npub (first time setup) | No |
+| `memory_search` | Search memories for context | Yes |
+| `memory_store` | Store information in long-term memory | Yes |
+| `add_allowed_npub` | Add npub to allowed list | Yes |
+| `remove_allowed_npub` | Remove npub from allowed list | Yes |
+| `list_allowed_npubs` | List all allowed npubs | Yes |
+
+### Skill Parameters
+
+```python
+# send_dm
+def send_dm(recipient: str, message: str) -> str:
+    """Send encrypted DM to Nostr user"""
+
+# reply_dm
+def reply_dm(message: str, recipient: str = None) -> str:
+    """Reply to a received DM. If no recipient, replies to sender."""
+
+# post_note
+def post_note(content: str) -> str:
+    """Post a public note to Nostr"""
+
+# memory_search
+def memory_search(query: str, limit: int = 5) -> str:
+    """Search your memories for relevant context"""
+
+# memory_store
+def memory_store(content: str, importance: str = "medium") -> str:
+    """Store important information in long-term memory"""
+    # importance: "low", "medium", or "high"
+
+# add_allowed_npub / remove_allowed_npub
+def add_allowed_npub(npub: str) -> str:
+    """Add npub to allowed list"""
+
+def remove_allowed_npub(npub: str) -> str:
+    """Remove npub from allowed list"""
+
+def list_allowed_npubs() -> str:
+    """List all allowed npubs"""
+```
+
+### Manual Wrapper Functions (Alternative)
+
+If you need custom wrappers:
 
 ```python
 from dumclaw.skills import execute_skill
@@ -286,10 +352,52 @@ ollama>=0.6.0
 
 ---
 
+## Best Practices & Gotchas
+
+### Type Casting
+Tool call arguments from the model may not match exact types. Always cast in your functions:
+
+```python
+def add(a: int, b: int) -> int:
+    return int(a) + int(b)  # Cast to prevent string concatenation "5" + "3" = "53"
+```
+
+### Message Loop Pattern
+Include `tool_name` in tool result messages:
+
+```python
+while True:
+    response = chat(model='qwen3', messages=messages, tools=tools)
+    messages.append(response.message)
+    
+    if response.message.tool_calls:
+        for tc in response.message.tool_calls:
+            result = my_func(**tc.function.arguments)
+            messages.append({
+                "role": "tool",
+                "tool_name": tc.function.name,  # Required!
+                "content": str(result)
+            })
+    else:
+        break
+```
+
+### Functions vs Dicts
+
+| Approach | How | Recommendation |
+|----------|-----|----------------|
+| Functions | `tools=[my_func]` | ✅ Preferred - auto-generates schema |
+| Dicts | `tools=[{"type": "function", "function": {...}}]` | Works - manual control |
+
+### Admin-Only Skills
+Some skills have `_admin_only = True`. Currently, filtering is handled at execution time - the skill checks if the caller is admin before proceeding.
+
+---
+
 ## TODO
 
 - [x] Basic OllamaClient with list_models, chat, embed
 - [x] Tool calling (pass functions directly)
+- [x] Connection health check (`is_healthy()` method)
 - [ ] Async client support (AsyncClient)
 - [ ] Streaming responses with tool calling
-- [ ] Connection health check

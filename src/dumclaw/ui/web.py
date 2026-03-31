@@ -81,6 +81,29 @@ class DumclawWeb:
         self._setup_default_cron_jobs()
         self._init_startup_sequence()
 
+        # Startup sequence - Space launch style
+        self.add_startup_item("Loading config", "running")
+        Config.load()  # Just verify config loads
+        self.add_startup_item("Loading config", "done")
+
+        self.add_startup_item("Checking Nostr", "pending")
+        self.add_startup_item("Ollama listening", "pending")
+
+    async def _check_ollama_and_complete(self) -> None:
+        """Check Ollama connectivity and complete startup sequence."""
+        from dumclaw.llm import OllamaClient
+
+        try:
+            client = OllamaClient()
+            models = client.list_local_models()
+            self.log("INFO", f"Ollama connected - {len(models)} models available")
+            self.update_startup_item("Ollama listening", "done")
+            self.complete_startup()
+            self.log("INFO", "ALL SYSTEMS CHECK ✓")
+        except Exception as e:
+            self.log("WARN", f"Ollama not available: {e}")
+            self.update_startup_item("Ollama listening", "error")
+
     def _get_dumclaw_hex(self) -> str | None:
         """Get Dumclaw's pubkey in hex format."""
         config = Config.load()
@@ -4053,28 +4076,39 @@ Privacy shield is active.""",
     def run(self):
         """Run the web server."""
 
-        from dumclaw.network.relay_manager import start_relay_manager, stop_relay_manager
+        from dumclaw.network.client_relay import start_client_relay, stop_client_relay
 
         # Start relay manager as background task
         async def start_relays():
             try:
                 print("[Relay] Starting relay manager...")
-                self._relay_manager = await start_relay_manager()
+                self._relay_manager = await start_client_relay()
                 if self._relay_manager:
                     self._relay_manager.add_handler(self._on_relay_event)
                     self.log("INFO", "Relay manager started - listening for events")
                     # Update self.relays to match what relay manager is using
-                    for url in list(self._relay_manager._connections.keys()):
+                    for url in list(self._relay_manager.relays):
                         if url not in self.relays:
                             self.relays[url] = RelayStatus(url)
                     # Wait for connections to establish
                     await asyncio.sleep(2)
-                    for url, conn in self._relay_manager._connections.items():
-                        self.relays[url].connected = conn._connected
-                        if conn._connected:
+                    # Mark Nostr as ready (at least one relay connected)
+                    any_connected = False
+                    for url, conn in self._relay_manager.get_status().items():
+                        if conn.get("connected"):
+                            any_connected = True
+                            self.relays[url].connected = True
                             self.log("INFO", f"Relay connected: {url}")
                         else:
-                            self.log("WARN", f"Relay failed: {url} - {conn._error}")
+                            self.relays[url].connected = False
+                            self.log("WARN", f"Relay failed: {url} - {conn.get('error', 'unknown')}")
+                    if any_connected:
+                        self.update_startup_item("Checking Nostr", "done")
+                        self.add_startup_item("Ollama listening", "running")
+                        # Check Ollama connectivity
+                        await self._check_ollama_and_complete()
+                    else:
+                        self.log("WARN", "No relays connected - Nostr unavailable")
                 else:
                     self.log("ERROR", "Relay manager failed to start")
             except Exception as e:
@@ -4096,7 +4130,7 @@ Privacy shield is active.""",
             uvicorn.run(self.app, host=self.host, port=self.port, log_level="info")
         finally:
             # Cleanup
-            loop.run_until_complete(stop_relay_manager())
+            loop.run_until_complete(stop_client_relay())
             self.log("INFO", "Web UI stopped")
 
     async def broadcast(self, message: dict):

@@ -4,12 +4,12 @@ Dumclaw Agent Runtime
 Main agent that coordinates LLM, memory, and skills.
 """
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ..skills import (
     execute_skill,
     get_all_skills,
-    get_tools_definition,
+    get_tools_functions,
     initialize_skills,
 )
 
@@ -44,10 +44,10 @@ class DumclawAgent:
             initialize_skills()
             self._skills_initialized = True
 
-    def get_tools(self) -> list[dict]:
-        """Get tool definitions for LLM."""
+    def get_tools(self) -> list[Any]:
+        """Get tool functions for Ollama (2024-2026 approach)."""
         self._ensure_skills_initialized()
-        return get_tools_definition()
+        return get_tools_functions()
 
     async def chat(
         self,
