@@ -370,6 +370,62 @@ body.tier-pro .main-grid .panel {
     letter-spacing: 0.2em;
 }
 
+/* Relay List (detailed) */
+.relay-content {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.relay-empty {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px;
+    opacity: 0.5;
+}
+
+.relay-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px;
+    background: var(--bg-panel-light);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+}
+
+.relay-info {
+    flex: 1;
+    min-width: 0;
+}
+
+.relay-url {
+    color: var(--text-primary);
+    font-size: 0.75rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.relay-indicator {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--text-dim);
+    flex-shrink: 0;
+}
+
+.relay-indicator.connected {
+    background: var(--green);
+    box-shadow: 0 0 8px var(--green-glow);
+}
+
+.relay-indicator.error {
+    background: var(--red);
+    box-shadow: 0 0 8px var(--red-glow);
+}
+
 .system-overview {
     grid-column: 1 / -1;
 }

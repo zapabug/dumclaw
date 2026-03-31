@@ -4,6 +4,8 @@ import { useSystemStore } from "../stores/system";
 import { useConversationStore } from "../stores/conversation";
 import { useWebSocket } from "../composables/useWebSocket";
 import type { WebSocketMessage } from "../types/api";
+import RelayList from "../components/RelayList.vue";
+import SettingsModal from "../components/SettingsModal.vue";
 
 const systemStore = useSystemStore();
 const conversationStore = useConversationStore();
@@ -13,6 +15,7 @@ const chatInput = ref("");
 const modelDropdownOpen = ref(false);
 const sessionState = ref<"idle" | "active" | "warming" | "cooling">("idle");
 const graphCanvas = ref<HTMLCanvasElement | null>(null);
+const showSettings = ref(false);
 
 const sessionDotClass = computed(() => {
   const classes = {
@@ -253,18 +256,12 @@ function switchModel(modelName: string) {
         </div>
       </div>
 
-      <!-- Relay Status (simplified) -->
+      <!-- Relay Status (detailed) -->
       <div class="panel relay-status">
         <div class="panel-header">
-          <span>STATUS</span>
+          <span>RELAYS</span>
         </div>
-        <div class="relay-summary">
-          <div class="relay-count">
-            <span class="connected">{{ systemStore.connectedRelays }}</span>
-            <span class="total">/{{ systemStore.relayList.length }}</span>
-          </div>
-          <div class="relay-label">CONNECTED</div>
-        </div>
+        <RelayList />
       </div>
 
       <!-- System Overview -->
@@ -410,7 +407,10 @@ function switchModel(modelName: string) {
   </div>
 
   <!-- Settings Button -->
-  <button class="settings-btn">⚙</button>
+  <button class="settings-btn" @click="showSettings = true">⚙</button>
+
+  <!-- Settings Modal -->
+  <SettingsModal v-if="showSettings" @close="showSettings = false" />
 </template>
 
 <style scoped>
