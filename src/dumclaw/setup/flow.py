@@ -37,7 +37,7 @@ class SetupState:
     secret: str = ""
     client_pubkey: str = ""
     bunker_pubkey: str | None = None
-    relays: list = None
+    relays: list = []
     status: str = "pending"  # pending, waiting, connected, error
     error: str | None = None
 
@@ -110,6 +110,7 @@ class SetupFlow:
         )
 
         # Save client keys to file for later use
+        self.state_dir.mkdir(parents=True, exist_ok=True)
         client_keys_file = self.state_dir / "client_keys.json"
         client_keys = {
             "client_pubkey": self.keys.public_key().to_hex(),
