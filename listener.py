@@ -70,10 +70,12 @@ def mark_seen(event_id):
 
 def prune_seen_events():
     """Delete seen records older than PRUNE_MAX_AGE_DAYS."""
+    conn, cur = get_db()
     cutoff = int(time.time()) - (PRUNE_MAX_AGE_DAYS * 86400)
     cur.execute("DELETE FROM seen WHERE ts < ?", (cutoff,))
     deleted = cur.rowcount
     conn.commit()
+    conn.close()
     if deleted > 0:
         print(f"PRUNE: deleted {deleted} old seen_events records")
 
@@ -86,6 +88,52 @@ def prune_loop():
             prune_seen_events()
         except Exception as e:
             print(f"PRUNE error: {e}")
+
+
+# -------------------
+# Base64 file detection
+# -------------------
+
+import re
+
+DATA_URL_PATTERN = re.compile(
+    r'^data:([a-zA-Z0-9+/]+);base64,([A-Za-z0-9+/=]+)$',
+    re.MULTILINE
+)
+
+
+def extract_base64_file(content: str | None) -> dict | None:
+    """
+    Detect and extract base64 file from DM content.
+    Returns dict with mime_type, data, size, or None if not found.
+    """
+    if not content:
+        return None
+    for line in content.split('\n'):
+        line = line.strip()
+        if line.startswith('data:'):
+            match = DATA_URL_PATTERN.match(line)
+            if match:
+                mime_type = match.group(1)
+                base64_data = match.group(2)
+                import base64 as b64
+                try:
+                    decoded = b64.b64decode(base64_data)
+                    size = len(decoded)
+                    if size > 64000:
+                        print(f"BASE64: file too large ({size} bytes), skipping")
+                        return None
+                    print(f"BASE64: detected {mime_type} file, {size} bytes")
+                    return {
+                        "mime_type": mime_type,
+                        "base64": base64_data,
+                        "size": size,
+                        "data": decoded
+                    }
+                except Exception as e:
+                    print(f"BASE64: decode failed: {e}")
+                    return None
+    return None
 
 
 # -------------------
@@ -105,9 +153,9 @@ def command_worker():
 
     while True:
         try:
-            sender_pubkey, plaintext = command_queue.get()
+            sender_pubkey, plaintext, file_data = command_queue.get()
             print(f"WORKER: processing command from {sender_pubkey[:16]}...")
-            process_command(sender_pubkey, plaintext)
+            process_command(sender_pubkey, plaintext, file_data)
         except Exception as e:
             print(f"WORKER error: {e}")
         finally:
@@ -322,8 +370,10 @@ def handle_nip04(event):
         dm = EncryptedDirectMessage.from_event(event)
         plaintext = dm.decrypt(PRIVATE_KEY.hex())
         print(f"DM from {sender[:16]}...: {plaintext}")
+        # Extract base64 file if present
+        file_data = extract_base64_file(plaintext)
         # Enqueue instead of blocking
-        command_queue.put((sender, plaintext))
+        command_queue.put((sender, plaintext, file_data))
     except Exception as e:
         print(f"NIP-04 decrypt failed: {e}")
 
@@ -340,8 +390,10 @@ def handle_nip17(event):
             return
 
         print(f"DM from {sender[:16]}...: {plaintext}")
+        # Extract base64 file if present
+        file_data = extract_base64_file(plaintext)
         # Enqueue instead of blocking
-        command_queue.put((sender, plaintext))
+        command_queue.put((sender, plaintext, file_data))
     except Exception as e:
         print(f"NIP-17 unwrap failed: {e}")
 
@@ -350,7 +402,7 @@ def handle_nip17(event):
 # Command routing
 # -------------------
 
-def process_command(sender_pubkey, plaintext):
+def process_command(sender_pubkey, plaintext, file_data=None):
     """
     Route a decrypted message through the LLM and execute the decided action.
 
@@ -361,7 +413,7 @@ def process_command(sender_pubkey, plaintext):
        dm_contact    — send DM to a named contact + confirm to sender
     """
     try:
-        action, reply_text, extra = ask_llm(plaintext)
+        action, reply_text, extra = ask_llm(plaintext, file_data)
         print(f"Action: {action} | Gerald: {reply_text}")
 
         if action == "reply" or action == "weather_reply":

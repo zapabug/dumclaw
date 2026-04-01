@@ -1,9 +1,10 @@
 """
-Gerald's brain - simplified with native tool calling.
+Gerald's brain - 2-prompt approach for DUM tier (small LLM).
 
-2-prompt approach:
-1. Task prompt: do the work without persona
-2. Persona prompt: format result in Gerald's voice
+Pattern (NEVER 1 prompt on DUM tier):
+1. Intent prompt: extract intent + entities (action, recipient, message_hint)
+2. Execute skill based on intent
+3. Reply prompt: format result in Gerald's voice using message_hint
 """
 
 import json
@@ -17,7 +18,7 @@ MODEL = "granite4:1b"
 llm = OllamaClient(ollama_url=OLLAMA_URL)
 
 # ---------------------------------------------------------------------------
-# Gerald persona prompt
+# Gerald persona prompt (Reply)
 # ---------------------------------------------------------------------------
 
 GERALD_PROMPT = """You are Gerald.
@@ -36,16 +37,32 @@ Rules:
 • mankind not humans"""
 
 # ---------------------------------------------------------------------------
-# Task prompt (no persona, just do the work)
+# Intent prompt - extract action + entities (NEVER skip on DUM tier)
 # ---------------------------------------------------------------------------
 
-TASK_PROMPT = """Process this request and provide a direct, useful response.
+INTENT_PROMPT = """You are Gerald's brain. Read the user message and decide what action to take.
 
-If the user asks a question, answer it.
-If the user asks you to do something, do it.
-If you need more info, say what you need.
+Available actions:
+- reply    — just default conversation
+- note     — post a public note
+- weather  — fetch the weather
+- dm       — send a DM to someone (extract name and message)
 
-Keep responses concise and practical."""
+Extract also:
+- recipient (for dm)
+- message_hint (what the user wants to say)
+
+Reply with ONLY a JSON object:
+{"action": "...", "recipient": "...", "message_hint": "..."}
+
+Examples:
+User: "hey gerald how are you" → {"action": "reply", "recipient": null, "message_hint": null}
+User: "whats the weather" → {"action": "weather", "recipient": null, "message_hint": null}
+User: "post a note about bitcoin" → {"action": "note", "recipient": null, "message_hint": "about bitcoin"}
+User: "send a dm to alex saying hello" → {"action": "dm", "recipient": "alex", "message_hint": "hello"}
+
+Now decide:
+"""
 
 # ---------------------------------------------------------------------------
 # Tool definitions for native tool calling
@@ -90,133 +107,126 @@ def post_note(content: str) -> str:
     except Exception as e:
         return f"Failed to post note: {e}"
 
-# Tool registry for LLM
-TOOLS = [
-    {
-        "type": "function",
-        "function": {
-            "name": "get_weather",
-            "description": "Get current weather for a city. Use when user asks about weather.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "city": {"type": "string", "description": "City name", "default": "auto"}
-                }
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "lookup_contact",
-            "description": "Look up a contact's pubkey by name. Use when user mentions someone.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "name": {"type": "string", "description": "Contact name to look up"}
-                }
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "send_dm_to",
-            "description": "Send a direct message to someone. Use when user wants to message someone.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "recipient": {"type": "string", "description": "Contact name or pubkey"},
-                    "message": {"type": "string", "description": "Message content"}
-                }
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "post_note",
-            "description": "Post a public note. Use when user wants to publish something publicly.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "content": {"type": "string", "description": "Note content"}
-                }
-            }
-        }
-    }
-]
-
-TOOL_MAP = {
-    "get_weather": get_weather,
-    "lookup_contact": lookup_contact,
-    "send_dm_to": send_dm_to,
-    "post_note": post_note,
-}
 
 # ---------------------------------------------------------------------------
-# LLM calls
+# LLM calls - 2-prompt approach for DUM tier
 # ---------------------------------------------------------------------------
 
-def do_task(user_prompt: str, max_tokens: int = 200) -> tuple[str, list[dict]]:
+def extract_intent(user_prompt: str) -> dict:
     """
-    Prompt 1: Do the task without persona. 
-    Returns (result_text, tool_calls_made).
+    Prompt 1: Extract intent + entities from user message.
+    Returns: {"action": "...", "recipient": "...", "message_hint": "..."}
     """
     messages = [
-        {"role": "system", "content": TASK_PROMPT},
+        {"role": "system", "content": INTENT_PROMPT},
         {"role": "user", "content": user_prompt}
     ]
     
-    response = llm.chat(model=MODEL, messages=messages, tools=TOOLS)
+    response = llm.chat(model=MODEL, messages=messages)
+    raw = response.message.content or ""
     
-    tool_results = []
-    final_text = response.message.content or ""
+    # Try to parse JSON
+    try:
+        cleaned = raw.strip()
+        if cleaned.startswith("```"):
+            cleaned = cleaned.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+        result = json.loads(cleaned)
+        return {
+            "action": result.get("action", "reply"),
+            "recipient": result.get("recipient"),
+            "message_hint": result.get("message_hint")
+        }
+    except (json.JSONDecodeError, AttributeError):
+        pass
     
-    if response.message.tool_calls:
-        for tool_call in response.message.tool_calls:
-            name = tool_call.function.name
-            args = tool_call.function.arguments
-            
-            if isinstance(args, str):
-                try:
-                    args = json.loads(args)
-                except json.JSONDecodeError:
-                    args = {}
-            
-            print(f"TOOL CALL: {name}({args})")
-            
-            if name in TOOL_MAP:
-                result = TOOL_MAP[name](**args)
-                tool_results.append({"tool": name, "args": args, "result": result})
-                final_text += f"\n\n[{name}]: {result}"
-            else:
-                final_text += f"\n\n[{name}]: Unknown tool"
+    # Fallback: keyword detection
+    lower = raw.lower()
+    if "dm" in lower:
+        return {"action": "dm", "recipient": None, "message_hint": user_prompt}
+    if "note" in lower:
+        return {"action": "note", "recipient": None, "message_hint": user_prompt}
+    if "weather" in lower:
+        return {"action": "weather", "recipient": None, "message_hint": None}
     
-    return final_text, tool_results
+    return {"action": "reply", "recipient": None, "message_hint": user_prompt}
 
 
-def gerald_format(task_output: str, max_tokens: int = 80) -> str:
+def execute_skill(intent: dict) -> tuple[str, str]:
     """
-    Prompt 2: Format the task output as Gerald.
+    Execute skill based on intent.
+    Returns: (skill_result, original_message_hint)
     """
+    action = intent.get("action", "reply")
+    recipient = intent.get("recipient")
+    message_hint = intent.get("message_hint", "")
+    
+    if action == "weather":
+        result = get_weather()
+        return result, message_hint or "weather"
+    
+    if action == "note":
+        content = message_hint or "Something happened"
+        result = post_note(content)
+        return result, message_hint
+    
+    if action == "dm" and recipient:
+        message = message_hint or "Hello"
+        result = send_dm_to(recipient, message)
+        return result, message_hint
+    
+    # Default reply - just pass through
+    return message_hint or "I got your message", message_hint
+
+
+def format_gerald_reply(skill_result: str, message_hint: str | None = None, max_tokens: int = 80) -> str:
+    """
+    Prompt 2: Format result in Gerald's voice.
+    Uses message_hint to personalize the reply.
+    """
+    context = f"Task result: {skill_result}"
+    if message_hint:
+        context += f"\nUser's original request: {message_hint}"
+    
     messages = [
         {"role": "system", "content": GERALD_PROMPT},
-        {"role": "user", "content": f"Based on this work:\n{task_output}\n\nGerald (complain first, then deliver):"}
+        {"role": "user", "content": f"Based on this work:\n{context}\n\nGerald (complain first, then deliver):"}
     ]
     
     response = llm.chat(model=MODEL, messages=messages)
-    return response.message.content or task_output
+    return response.message.content or skill_result
 
 
-def gerald_reply(prompt: str, max_tokens: int = 200) -> str:
+def gerald_reply(prompt: str, max_tokens: int = 200, file_data: dict | None = None) -> str:
     """
-    2-prompt approach:
-    1. Do the task without persona
-    2. Format result in Gerald's voice
+    2-prompt approach for DUM tier (NEVER 1 prompt):
+    1. Extract intent + entities
+    2. Execute skill
+    3. Format as Gerald response
+
+    If file_data is provided, include file info in intent extraction.
     """
-    task_result, _ = do_task(prompt, max_tokens=max_tokens)
-    return gerald_format(task_result, max_tokens=max_tokens)
+    # Check for Blossom hash reference
+    if file_data is None and "sha256:" in prompt.lower():
+        file_data = {"type": "blossom_ref", "hint": "user wants to analyze a file from Blossom"}
+
+    # Step 1: Intent (include file context if present)
+    context = prompt
+    if file_data:
+        if file_data.get("type") == "blossom_ref":
+            context = f"[USER WANTS TO ANALYZE FILE FROM BLOSSOM]\n{prompt}"
+        else:
+            ftype = file_data.get("mime_type", "unknown")
+            fsize = file_data.get("size", 0)
+            context = f"[USER SENT A FILE: {ftype}, {fsize} bytes]\n{prompt}"
+    
+    intent = extract_intent(context)
+    print(f"INTENT: {intent}")
+    
+    # Step 2: Execute skill
+    skill_result, message_hint = execute_skill(intent)
+    
+    # Step 3: Reply in Gerald's voice
+    return format_gerald_reply(skill_result, message_hint, max_tokens=max_tokens)
 
 
 # ---------------------------------------------------------------------------
@@ -230,12 +240,12 @@ def call_ollama(prompt: str, max_tokens: int = 60) -> str:
     return response.message.content or ""
 
 
-def ask_llm(user_prompt: str) -> tuple[str, str, dict]:
+def ask_llm(user_prompt: str, file_data: dict | None = None) -> tuple[str, str, dict]:
     """
     Legacy compatibility - returns (action, reply_text, extra).
     Simplified: just does the 2-prompt approach and returns reply.
     """
-    reply = gerald_reply(user_prompt)
+    reply = gerald_reply(user_prompt, file_data=file_data)
     return ("reply", reply, {})
 
 

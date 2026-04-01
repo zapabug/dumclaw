@@ -245,61 +245,123 @@ Respond with just the text, no quotes."""
     return f"Ugh. {time_context}. Another day humanity needs me. ⚡️ zap or it didn't happen. {post_type}."
 
 
-def comment_on_results(top_post: dict, posts: list[dict], post_type: str) -> tuple[str, str | None]:
-    """Gerald LLM: analyze posts → gm/gn comment + top post event id.
+def analyze_intent(top_post: dict, posts: list[dict], post_type: str) -> dict:
+    """Intent LLM: extract vibe/sentiment from posts.
     
-    Returns: (gmgn_text, top_post_event_id)
+    Priority: zaps > comments > reposts - all else ignored
+    
+    Returns: {"sentiment": "vibe summary", "focus": "what to comment on"}
     """
-    print("  [LLM] Analyzing posts for sentiment...")
-    time_context = "morning" if post_type == "gm" else "night"
-    top_event_id = top_post.get("id")
+    print("  [LLM Intent] Analyzing posts for sentiment...")
     
     if not posts:
-        print("  No posts found, using generic greeting")
-        return f"gm {post_type}. ⚡️", None
-
-    post_summaries = []
-    for i, post in enumerate(posts[:8]):
-        content = post.get('content', '')[:120]
-        post_summaries.append(f"{i+1}. {content}")
-
-    posts_text = "\n".join(post_summaries)
+        return {"sentiment": "nothing", "focus": "generic"}
     
-    top_content = top_post.get('content', '')[:200] if top_post else ""
+    # Priority: zaps > comments > reposts - extract only these
+    priority_posts = []
+    for post in posts[:8]:
+        content = post.get('content', '')
+        zaps = post.get('zap_count', 0)
+        
+        # Check if it's a reply (kind 1 with "e" tag) or repost (kind 1 with "p" tag but no "e" = just a like/repost)
+        # For now, just sort by zaps and take top 3
+        priority_posts.append({
+            "content": content[:120],
+            "zaps": zaps,
+            "type": "post"
+        })
     
-    prompt = f"""Gerald, you're a reluctant observer. Look at what your admin has been posting and give a brief commentary on the vibe/sentiment.
+    # Sort by zaps (most important first)
+    priority_posts.sort(key=lambda p: p["zaps"], reverse=True)
+    
+    # Take top 3
+    top_3 = priority_posts[:3]
+    
+    posts_text = "\n".join([
+        f"{i+1}. [{p['zaps']} zaps] {p['content'][:80]}"
+        for i, p in enumerate(top_3)
+    ])
+    
+    top_content = top_post.get('content', '')[:150] if top_post else ""
+    top_zaps = top_post.get('zap_count', 0)
+    
+    intent_prompt = f"""Analyze these posts and extract the vibe/sentiment.
 
-Recent posts:
+Posts (sorted by zaps - most important first, ignore rest):
 {posts_text}
 
-Top post (most zapped):
-"{top_content[:150]}..."
+Focus on top post ({top_zaps} zaps): {top_content}
 
-Create a gm/gn ({post_type.upper()}) that:
-- Comments on what they're talking about / the vibe (bullish? bearish? excited? bored?)
-- Is reluctantly observational, not complaining about work
-- 1-3 short sentences
-- Keeps it real, maybe a little sarcasm but focused on content
-- Ends with "{post_type}"
+Return a JSON object with:
+{{
+  "sentiment": "1-2 sentence vibe summary (bullish/bearish/excited/bored/etc)",
+  "focus": "what's worth commenting on from top zapped posts"
+}}
+
+Reply with ONLY JSON:"""
+
+    try:
+        response = call_ollama(intent_prompt, max_tokens=100)
+        if response:
+            # Try to parse JSON
+            import json
+            try:
+                result = json.loads(response.strip())
+                print(f"  [LLM Intent] Sentiment: {result.get('sentiment', '')[:50]}...")
+                return result
+            except json.JSONDecodeError:
+                pass
+    except Exception as e:
+        print(f"  [LLM Intent] Error: {e}")
+    
+    return {"sentiment": "just vibes", "focus": "generic"}
+
+
+def format_gerald_reply(sentiment: dict, post_type: str, top_event_id: str | None = None) -> tuple[str, str | None]:
+    """Reply LLM: format sentiment as Gerald gm/gn text."""
+    print("  [LLM Reply] Generating Gerald gm/gn text...")
+    
+    time_context = "morning" if post_type == "gm" else "night"
+    sentiment_text = sentiment.get("sentiment", "just vibes")
+    focus = sentiment.get("focus", "general")
+    
+    reply_prompt = f"""Generate a {time_context} greeting in Gerald's voice.
+
+Context: The vibe is: {sentiment_text}
+Focus: {focus}
+
+Requirements:
+- Grumpy, sarcastic, reluctant assistant
+- 1-3 sentences
+- Open with complaint about the task, mankind, or situation
+- Comment on the sentiment/vibe naturally
 - Include ⚡️ or zap
+- End with "{post_type}"
+- Mankind not humans
 
-Examples:
-- "Seems like Nostr is pretty bullish today. That top post is wild. ⚡️ gm."
-- "Admin's been talking about [topic]. The vibe is... whatever. ⚡️ gm."
-- "Nothing crazy happening. Just vibes. ⚡️ {post_type}."
+Example output: "Gm, another moring and the tasks keep comming but atlest my followers are hapy about... but the war is taking its tool on everyone. ⚡️"
 
 Reply with just the text:"""
 
     try:
-        response = call_ollama(prompt, max_tokens=100)
+        response = call_ollama(reply_prompt, max_tokens=100)
         if response and len(response) > 5:
             result = response.strip()
-            print(f"  [LLM] Gerald: {result[:80]}...")
+            print(f"  [LLM Reply] Gerald: {result[:80]}...")
             return result, top_event_id
     except Exception as e:
-        print(f"  [LLM] Error: {e}")
+        print(f"  [LLM Reply] Error: {e}")
     
-    return f"gm {post_type}. ⚡️", top_event_id
+    return f"Ugh. {time_context}. Another day. ⚡️ {post_type}", top_event_id
+
+
+def comment_on_results(top_post: dict, posts: list[dict], post_type: str) -> tuple[str, str | None]:
+    """Legacy wrapper: now uses 2-prompt approach (intent + reply)."""
+    # Step 1: Intent - extract sentiment
+    sentiment = analyze_intent(top_post, posts, post_type)
+    
+    # Step 2: Reply - format as Gerald
+    return format_gerald_reply(sentiment, post_type, top_post.get("id"))
 
 
 def get_perchance_key() -> str:
