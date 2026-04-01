@@ -185,7 +185,7 @@ class DumclawWeb:
             if not self._is_sender_allowed(sender):
                 return
 
-            self.log("DM", f"From {sender[:16]}...")
+            self.log("DM", f"DM from {sender[:16]}...")
             await self._process_dm_message(sender, decrypted)
 
         except Exception:
@@ -288,7 +288,7 @@ class DumclawWeb:
         self.log("INFO", "Dumclaw initialized")
 
     def log(self, level: str, message: str):
-        """Add a log entry with timestamp."""
+        """Add a log entry with timestamp and broadcast to WebSocket."""
         timestamp = datetime.now().strftime("%H:%M:%S")
         entry = {
             "timestamp": timestamp,
@@ -298,6 +298,20 @@ class DumclawWeb:
         self.logs.append(entry)
         if len(self.logs) > self._max_logs:
             self.logs = self.logs[-self._max_logs :]
+        self._broadcast_log(entry)
+
+    def _broadcast_log(self, entry: dict):
+        """Broadcast a log entry to all WebSocket clients."""
+        for ws in self.websockets:
+            try:
+                import asyncio
+
+                if asyncio.iscoroutinefunction(ws.send_json):
+                    asyncio.create_task(ws.send_json({"type": "log", "data": entry}))
+                else:
+                    ws.send_json({"type": "log", "data": entry})
+            except Exception:
+                pass
 
     def _broadcast_startup(self):
         """Broadcast startup sequence to all WebSocket clients."""
@@ -1104,6 +1118,8 @@ class DumclawWeb:
             {"role": "user", "content": message},
         ]
 
+        self.log("LLM", f"Sending to {model}...")
+
         try:
             max_tool_calls = 5
             tool_call_count = 0
@@ -1138,7 +1154,9 @@ class DumclawWeb:
                     if isinstance(func_args, str):
                         func_args = json.loads(func_args)
 
+                    self.log("SKILL", f"Executing {func_name}...")
                     skill_result = await execute_skill(func_name, **func_args)
+                    self.log("SKILL", f"{func_name}: {'OK' if skill_result.success else 'FAIL'}")
 
                     messages.append(
                         {
@@ -1163,8 +1181,10 @@ class DumclawWeb:
                 }
             )
 
+            self.log("LLM", "Response received")
             return {"content": response_content, "type": "response"}
         except Exception as e:
+            self.log("ERROR", f"LLM error: {e}")
             return {"content": f"Error: {str(e)}", "type": "error"}
 
     def _get_system_prompt(self) -> str:
@@ -1225,6 +1245,7 @@ Privacy shield is active.""",
     def _get_status_json(self) -> dict[str, Any]:
         """Get current status as JSON."""
         from dumclaw.config import Config
+        from dumclaw.skills import SKILLS_REGISTRY
 
         config = Config.load()
 
@@ -1251,7 +1272,7 @@ Privacy shield is active.""",
             "uptime": self._get_uptime(),
             "memory_entries": self._get_memory_count(),
             "memory_encrypted": self._get_memory_encryption_status(),
-            "skills_active": len([j for j in self.cron_jobs if j.enabled]),
+            "skills_active": len(SKILLS_REGISTRY),
         }
 
     def _get_system_stats_json(self) -> dict[str, Any]:
@@ -1565,7 +1586,7 @@ Privacy shield is active.""",
 
         async def start_relays():
             try:
-                print("[Relay] Starting relay manager...")
+                self.log("INFO", "Starting relay manager...")
                 self._relay_manager = await start_client_relay()
                 if self._relay_manager:
                     self._relay_manager.add_handler(self._on_relay_event)

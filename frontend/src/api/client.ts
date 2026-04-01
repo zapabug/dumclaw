@@ -76,4 +76,14 @@ export const cronjobs = {
     api.post<ApiResponse<void>>(`/cronjobs/${name}/toggle`, { enabled }),
 };
 
+export const logs = {
+  list: () => api.get<{ logs: LogEntry[] }>("/logs"),
+};
+
+export interface LogEntry {
+  timestamp: string;
+  level: string;
+  message: string;
+}
+
 export default api;

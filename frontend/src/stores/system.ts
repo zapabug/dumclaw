@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { ref, computed } from "vue";
-import { status, relays, models as modelsApi, tier as tierApi } from "../api/client";
+import { status, relays, models as modelsApi, tier as tierApi, logs, type LogEntry } from "../api/client";
 import type { SystemStatus, SystemStats, RelayStatus, ModelsResponse } from "../types/api";
 
 export const useSystemStore = defineStore("system", () => {
@@ -8,6 +8,7 @@ export const useSystemStore = defineStore("system", () => {
   const systemStats = ref<SystemStats | null>(null);
   const relayList = ref<RelayStatus[]>([]);
   const models = ref<ModelsResponse | null>(null);
+  const systemLogs = ref<LogEntry[]>([]);
   const loading = ref(false);
   const error = ref<string | null>(null);
 
@@ -99,11 +100,21 @@ export const useSystemStore = defineStore("system", () => {
     }
   }
 
+  async function fetchLogs() {
+    try {
+      const response = await logs.list();
+      systemLogs.value = response.data.logs;
+    } catch (e) {
+      console.error("[SystemStore] fetchLogs error:", e);
+    }
+  }
+
   return {
     systemStatus,
     systemStats,
     relayList,
     models,
+    systemLogs,
     loading,
     error,
     tier,
@@ -120,5 +131,6 @@ export const useSystemStore = defineStore("system", () => {
     fetchModels,
     switchModel,
     setTier,
+    fetchLogs,
   };
 });

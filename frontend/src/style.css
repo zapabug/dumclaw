@@ -236,7 +236,12 @@ body.tier-pro .main-grid .panel {
 .session-dot.dot-warming {
     background: var(--gold);
     box-shadow: 0 0 10px var(--gold);
-    animation: pulse-dot 0.5s ease-in-out infinite;
+    animation: moderate-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes moderate-pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.7; transform: scale(0.9); }
 }
 
 .session-dot.dot-cooling {
@@ -244,14 +249,31 @@ body.tier-pro .main-grid .panel {
     opacity: 0.4;
 }
 
-.morph-idle { color: var(--text-dim); }
-.morph-active { color: var(--green); text-shadow: 0 0 8px var(--green-glow); }
-.morph-warming { color: var(--gold); animation: blink-text 0.5s ease-in-out infinite; }
-.morph-cooling { color: var(--text-dim); opacity: 0.6; }
+.session-dot.dot-error {
+    background: var(--red);
+    box-shadow: 0 0 10px var(--red-glow);
+    animation: error-pulse 1s ease-in-out infinite;
+}
 
-@keyframes blink-text {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.3; }
+@keyframes error-pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.6; transform: scale(0.85); }
+}
+
+.session-dot.dot-listening {
+    background: var(--gold);
+    box-shadow: 0 0 10px var(--gold);
+    animation: slow-pulse-dot 3s ease-in-out infinite;
+}
+
+@keyframes slow-pulse-dot {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.5; transform: scale(0.85); }
+}
+
+/* Static text - same color as other status labels */
+.morph-idle, .morph-active, .morph-listening, .morph-warming, .morph-cooling, .morph-ready, .morph-error {
+    color: var(--text-primary);
 }
 
 @keyframes pulse-dot {
@@ -310,12 +332,15 @@ body.tier-pro .main-grid .panel {
     border-radius: 4px;
     margin-bottom: 12px;
     overflow: hidden;
+    height: 80px;
+    display: flex;
+    align-items: stretch;
 }
 
 .monitor-graph canvas {
     display: block;
     width: 100%;
-    height: auto;
+    height: 100%;
 }
 
 .monitor-legend {

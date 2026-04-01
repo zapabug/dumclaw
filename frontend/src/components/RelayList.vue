@@ -17,7 +17,7 @@ const hasRelays = computed(() => relayList.value.length > 0);
         class="relay-item"
       >
         <div class="relay-info">
-          <div class="relay-url">{{ relay.url }}</div>
+          <div class="relay-url">{{ relay.url.replace(/^https?:\/\//, '') }}</div>
         </div>
         <div
           class="relay-indicator"

@@ -13,38 +13,60 @@ const { connect, onMessage } = useWebSocket();
 
 const chatInput = ref("");
 const modelDropdownOpen = ref(false);
-const sessionState = ref<"idle" | "active" | "warming" | "cooling">("idle");
+const systemLogs = ref<Array<{ timestamp: string; level: string; message: string }>>([]);
 const graphCanvas = ref<HTMLCanvasElement | null>(null);
 const showSettings = ref(false);
 
+// Startup states
+const startupPhase = ref<"startup" | "listening" | "processing" | "ready" | "error">("startup");
+const hasInitialized = ref(false);
+
+// Truncate log to 3 words
+function truncateLog(msg: string): string {
+  return msg.split(' ').slice(0, 3).join(' ').toUpperCase();
+}
+
+// Get the Dumclaw initialized log or the last log before initialization
+const displayLog = computed(() => {
+  if (systemLogs.value.length === 0) return null;
+  // Find Dumclaw initialized log
+  const initIndex = systemLogs.value.findIndex(log => log.message.includes("Dumclaw initialized"));
+  if (initIndex >= 0) {
+    return systemLogs.value[initIndex];
+  }
+  // Before initialization - show latest log
+  return systemLogs.value[systemLogs.value.length - 1];
+});
+
 const sessionDotClass = computed(() => {
-  const classes = {
-    idle: "dot-idle",
-    active: "dot-active",
-    warming: "dot-warming",
-    cooling: "dot-cooling",
-  };
-  return classes[sessionState.value];
+  if (startupPhase.value === "error") return "dot-error";
+  if (startupPhase.value === "ready") return "dot-active";
+  if (startupPhase.value === "processing") return "dot-warming";
+  if (startupPhase.value === "listening") return "dot-listening";
+  // startup phase - green pulse
+  if (!displayLog.value) return "dot-idle";
+  return "dot-active";
 });
 
 const sessionTextClass = computed(() => {
-  const classes = {
-    idle: "morph-idle",
-    active: "morph-active",
-    warming: "morph-warming",
-    cooling: "morph-cooling",
-  };
-  return classes[sessionState.value];
+  if (startupPhase.value === "error") return "morph-error";
+  if (startupPhase.value === "ready") return "morph-ready";
+  if (startupPhase.value === "processing") return "morph-warming";
+  if (startupPhase.value === "listening") return "morph-listening";
+  // startup phase - green morph
+  return "morph-active";
 });
 
 const sessionLabel = computed(() => {
-  const labels = {
-    idle: "SESSION IDLE",
-    active: "SESSION ACTIVE",
-    warming: "LOADING...",
-    cooling: "UNLOADING...",
-  };
-  return labels[sessionState.value];
+  if (startupPhase.value === "error") return "ERROR";
+  if (startupPhase.value === "ready") return "ALL SYSTEMS CHECK";
+  if (startupPhase.value === "processing") return "PROCESSING...";
+  if (startupPhase.value === "listening") return "LISTENING";
+  // startup phase - show truncated log or INITIALIZING
+  if (displayLog.value) {
+    return truncateLog(displayLog.value.message);
+  }
+  return "INITIALIZING...";
 });
 
 const tierClass = computed(() => `tier-${systemStore.tier}`);
@@ -156,6 +178,25 @@ onMounted(async () => {
   await systemStore.fetchStatus();
   await systemStore.fetchRelays();
   await systemStore.fetchStats();
+  await systemStore.fetchModels();
+  await systemStore.fetchLogs();
+  
+  // Get initial logs for session display
+  systemLogs.value = systemStore.systemLogs;
+  
+  // Check if Dumclaw already initialized (page loaded after startup)
+  if (!hasInitialized.value) {
+    const hasInit = systemStore.systemLogs.some(log => log.message.includes("Dumclaw initialized"));
+    if (hasInit) {
+      hasInitialized.value = true;
+      setTimeout(() => {
+        if (startupPhase.value === "startup") {
+          startupPhase.value = "listening";
+        }
+      }, 5000);
+    }
+  }
+  
   connect();
 
   // Initial graph draw
@@ -166,10 +207,65 @@ onMounted(async () => {
       systemStore.fetchStatus();
     } else if (msg.type === "stats") {
       systemStore.fetchStats();
-    } else if (msg.type === "session_state") {
-      sessionState.value = (msg.data as any)?.state || "idle";
+    } else if (msg.type === "log") {
+      // New log message - update session display
+      const logEntry = msg.data as { timestamp: string; level: string; message: string };
+      systemLogs.value.push(logEntry);
+      // Keep last 50 logs
+      if (systemLogs.value.length > 50) {
+        systemLogs.value.shift();
+      }
+      // Check for Dumclaw initialized - start 5s timer to LISTENING
+      if (logEntry.message.includes("Dumclaw initialized")) {
+        hasInitialized.value = true;
+        setTimeout(() => {
+          if (startupPhase.value === "startup") {
+            startupPhase.value = "listening";
+          }
+        }, 5000);
+      }
+      // LLM processing states
+      if (logEntry.message.includes("Sending to")) {
+        startupPhase.value = "processing";
+      }
+      if (logEntry.message.includes("Response received")) {
+        startupPhase.value = "ready";
+      }
+    } else if (msg.type === "message_response") {
+      // LLM responded via API
+      if (startupPhase.value === "listening" || startupPhase.value === "processing") {
+        startupPhase.value = "ready";
+      }
     }
   });
+
+  // Poll for new logs periodically
+  setInterval(async () => {
+    await systemStore.fetchLogs();
+    const newLogs = systemStore.systemLogs;
+    // Check for Dumclaw initialized
+    if (!hasInitialized.value) {
+      const hasInit = newLogs.some(log => log.message.includes("Dumclaw initialized"));
+      if (hasInit) {
+        hasInitialized.value = true;
+        setTimeout(() => {
+          if (startupPhase.value === "startup") {
+            startupPhase.value = "listening";
+          }
+        }, 5000);
+      }
+    }
+    // Check for LLM states from polled logs
+    for (const log of newLogs) {
+      if (log.message.includes("Sending to") && startupPhase.value !== "ready") {
+        startupPhase.value = "processing";
+      }
+      if (log.message.includes("Response received")) {
+        startupPhase.value = "ready";
+      }
+    }
+    systemLogs.value = newLogs;
+  }, 5000);
 
   setInterval(() => {
     systemStore.fetchStatus();
@@ -235,7 +331,6 @@ function switchModel(modelName: string) {
       <div class="panel system-monitor">
         <div class="panel-header">
           <span>SYSTEM MONITOR</span>
-          <span class="icon">[SYS]</span>
         </div>
         <div class="monitor-graph">
           <canvas ref="graphCanvas" width="380" height="80"></canvas>
@@ -280,12 +375,12 @@ function switchModel(modelName: string) {
             <div class="model-list" :class="{ open: modelDropdownOpen }">
               <div
                 v-for="model in systemStore.models?.models"
-                :key="model.name"
+                :key="model"
                 class="model-item"
-                :class="{ active: model.name === systemStore.models?.current }"
-                @click.stop="switchModel(model.name)"
+                :class="{ active: model === systemStore.models?.current }"
+                @click.stop="switchModel(model)"
               >
-                {{ model.name }}
+                {{ model }}
               </div>
             </div>
           </div>
@@ -350,7 +445,7 @@ function switchModel(modelName: string) {
         </div>
         <div class="messages">
           <div
-            v-for="msg in conversationStore.messages"
+            v-for="msg in [...conversationStore.messages].reverse()"
             :key="msg.id"
             class="message"
             :class="msg.role"

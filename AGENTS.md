@@ -30,13 +30,29 @@ pytest tests/
 pytest tests/test_skills.py -v          # single test file
 pytest tests/test_skills.py::test_set_admin -v  # single test
 
-# Web UI (development)
-python -m dumclaw.main web
-
 # CLI commands
 python -m dumclaw.main status
 python -m dumclaw.main config show
 ```
+
+## Vue Frontend Workflow
+
+```bash
+# Development (runs separately from backend)
+cd frontend
+npm install              # Install dependencies (or bun install)
+bun run dev              # Vite dev server (hot reload) - port 5173
+
+# Production (Dumclaw serves static files)
+cd frontend
+npm run build           # or bun run build - outputs to frontend/dist/
+cd ..                   # Back to dumclaw root
+python -m dumclaw.main web   # Backend serves Vue at localhost:8080
+```
+
+### Vue Development vs Production
+- **Dev mode**: `bun run dev` + `python -m dumclaw.main web` (two servers, hot reload)
+- **Prod mode**: `npm run build` then `python -m dumclaw.main web` (one server)
 
 ## Code Style
 
@@ -103,7 +119,8 @@ result = await asyncio.to_thread(blocking_function, arg)
 | LLM client | `src/dumclaw/llm/ollama.py` |
 | Memory store | `src/dumclaw/memory/encrypted_store.py` |
 | Config | `src/dumclaw/config/__init__.py` |
-| Web UI | `src/dumclaw/ui/web.py` |
+| Web UI (Backend) | `src/dumclaw/ui/web.py` |
+| Web UI (Frontend) | `frontend/` |
 | Client relay (DM listener) | `src/dumclaw/network/client_relay.py` |
 | NIP-46 client | `src/dumclaw/network/nip46_client.py` |
 | Skills | `src/dumclaw/skills/` |
@@ -177,6 +194,7 @@ value = config.get("signing.bunker_pubkey")
 | `docs/build.md` | Source of truth - but only user-confirmed features |
 | `docs/planning.md` | Future implementation plan |
 | `docs/WHY_DUMCLAW.md` | Project philosophy |
+| `docs/dumwebLayout.md` | Vue Web UI layout reference |
 | `VISION.md` | Gerald as portable identity |
 
 > **Important:** Only add to `docs/build.md` what has been user-confirmed working. Use `docs/ongoing.md` for implementations that need testing.

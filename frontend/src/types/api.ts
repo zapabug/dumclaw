@@ -55,8 +55,11 @@ export interface ModelInfo {
 }
 
 export interface ModelsResponse {
-  models: ModelInfo[];
+  models: string[];
   current: string;
+  tier?: string;
+  has_cloud_models?: boolean;
+  has_custom_models?: boolean;
 }
 
 export interface SendMessageRequest {

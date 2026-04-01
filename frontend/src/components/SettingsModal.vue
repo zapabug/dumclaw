@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { ref, onMounted } from "vue";
 import { useSystemStore } from "../stores/system";
 
 const emit = defineEmits<{
@@ -7,6 +7,10 @@ const emit = defineEmits<{
 }>();
 
 const systemStore = useSystemStore();
+
+onMounted(() => {
+  systemStore.fetchLogs();
+});
 
 const tabs = [
   "Relays",
@@ -160,7 +164,19 @@ function closeModal() {
           <div class="settings-group">
             <div class="settings-group-title">System Logs</div>
             <div class="log-viewer">
-              <pre>Log viewer content...</pre>
+              <pre v-if="systemStore.systemLogs.length === 0">No logs available...</pre>
+              <template v-else>
+                <div
+                  v-for="(log, index) in systemStore.systemLogs"
+                  :key="index"
+                  class="log-entry"
+                  :class="log.level.toLowerCase()"
+                >
+                  <span class="log-time">{{ log.timestamp }}</span>
+                  <span class="log-level">{{ log.level }}</span>
+                  <span class="log-message">{{ log.message }}</span>
+                </div>
+              </template>
             </div>
           </div>
         </template>
@@ -189,5 +205,36 @@ function closeModal() {
 .log-viewer pre {
   margin: 0;
   white-space: pre-wrap;
+}
+
+.log-entry {
+  display: flex;
+  gap: 10px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.log-entry:last-child {
+  border-bottom: none;
+}
+
+.log-time {
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.log-level {
+  font-weight: 500;
+  flex-shrink: 0;
+  width: 50px;
+}
+
+.log-level.info { color: var(--text-secondary); }
+.log-level.warn { color: var(--warning); }
+.log-level.error { color: var(--red); }
+
+.log-message {
+  color: var(--text-primary);
+  flex: 1;
 }
 </style>

@@ -83,122 +83,6 @@ src/dumclaw/
 └── main.py               # Updated - uses connect_to_bunker
 ```
 
----
-
-## Vue Porting (1:1 from web.py)
-
-Source: `src/dumclaw/ui/web.py` lines 1562+ (_render_control_center)
-
-### Batch 1: CSS Variables & Global Styles (lines 1569-1722) ✅ DONE
-
-**Files Modified:**
-- `frontend/index.html` - Changed title to "DUMCLAW CONTROL CENTER"
-- `frontend/src/style.css` - Already matches web.py
-
-**Verification:**
-- Title matches web.py line 1568 ✅
-- CSS variables match web.py lines 1572-1589 ✅
-- Font import matches web.py line 1570 ✅
-- Scanline effect matches web.py lines 1605-1622 ✅
-- Header styles match web.py lines 1631-1653 ✅
-- Tier ambient colors match web.py lines 1655-1660 ✅
-- Panel glow match web.py lines 1662-1680 ✅
-- Top/bottom ambient bars - **Vue uses .ambient-bar.top element** (fix for gradient overflow)
-
-**Note:** Gradient overflow fix applied - Vue uses fixed `.ambient-bar.top` element instead of `body::before` for top bar to prevent overflow issues.
-
-### Batch 2: Tier Slider & Status Bar (lines 1724-1898) ✅ DONE
-
-**Verification:**
-- Tier slider styles match web.py lines 1724-1784 ✅
-- Status bar styles match web.py lines 1786-1802 ✅
-- Startup dot styles match web.py lines 1804-1840 ✅
-- Session dot styles match web.py lines 1842-1872 ✅
-- Morph text classes match web.py lines 1874-1892 ✅
-- Animations (blink-text, pulse-dot) match web.py lines 1894-1902 ✅
-
-**Note:** All tier slider and status bar CSS already present in style.css - exact 1:1 match.
-
-### Batch 3: Main Grid & Panels (lines 1904-2061)
-- Status: PENDING
-
-### Batch 3: Main Grid & Panels (lines 1904-2061) ✅ DONE
-
-**Files Modified:**
-- `frontend/src/style.css` - Added relay list CSS (lines 2007-2061 from web.py)
-
-**Verification:**
-- Main grid layout match web.py lines 1904-1915 ✅
-- Panel styles match web.py lines 1917-1939 ✅
-- System monitor styles match web.py lines 1941-2005 ✅
-- Relay list CSS (detailed) added web.py lines 2007-2061 ✅
-- System overview styles match web.py lines 2063-2123 ✅
-- Model selector styles match web.py lines 2125-2203 ✅
-
-**Gap:** Relay list component not implemented - CSS added but no RelayList.vue component showing individual relays.
-
-### Batch 4: System Overview & Model Selector (lines 2063-2199) ✅ DONE
-
-**Verification:**
-- System overview styles match web.py lines 2063-2123 ✅
-- Model selector styles match web.py lines 2125-2203 ✅
-
-**Note:** These were already in style.css - exact 1:1 match.
-
-### Batch 5: Conversation Panel (lines 2327-2510) ✅ DONE
-
-**Verification:**
-- Conversation panel base styles match web.py lines 2327-2336 ✅
-- Toggle button styles match web.py lines 2338-2349 ✅
-- Memory search inline styles match web.py lines 2351-2378 ✅
-- Input area + message input styles match web.py lines 2380-2433 ✅
-- Message bubbles match web.py lines 2451-2471 ✅
-- Memory search results match web.py lines 2473-2502 ✅
-- Message role styles match web.py lines 2504-2510 ✅
-
-### Batch 6: Cron Jobs Panel (lines 2206-2317) ✅ DONE
-
-**Verification:**
-- Cron tabs styles match web.py lines 2206-2229 ✅
-- Cron list styles match web.py lines 2231-2261 ✅
-- Cron badge styles match web.py lines 2263-2286 ✅
-- Cron toggle styles match web.py lines 2288-2317 ✅
-
-### Batch 7: Settings Button & Modal (lines 2512-2760) ✅ DONE
-
-**Verification:**
-- Settings button styles match web.py lines 2512-2533 ✅
-- Modal overlay styles match web.py lines 2535-2551 ✅
-- Modal header/tabs styles match web.py lines 2561-2620 ✅
-- Modal tab active styles match web.py lines 2621-2660 ✅
-- Settings groups (relays, filters, etc.) match web.py lines 2661-2760 ✅
-
-### Batch 8: Modal Tab Content (lines 2593-2900)
-- Status: Already covered in Batch 7 ✅
-
----
-
-## CSS Porting Complete ✅
-
-All CSS from web.py lines 1562-2900 has been ported 1:1 to `frontend/src/style.css`.
-
----
-
-## Vue Components Ported
-
-### RelayList.vue ✅ NEW
-- Created `frontend/src/components/RelayList.vue`
-- Shows individual relays with connected/error indicators
-- Uses systemStore.relayList
-- Integrated into HomeView.vue relay-status panel
-
-### SettingsModal.vue ✅ NEW
-- Created `frontend/src/components/SettingsModal.vue`
-- 7 tabs: Relays, Filters, Bunker, Cloud, Privacy, Skills, Logs
-- Uses CSS already ported from web.py
-- Integrated into HomeView.vue (click settings button to open)
-
----
 
 ## Cleanup Complete ✅
 
@@ -219,3 +103,47 @@ All CSS from web.py lines 1562-2900 has been ported 1:1 to `frontend/src/style.c
 |-----|----------|-------|
 | Cron job API connection | MEDIUM | Fetch cron jobs from /api/cron-jobs |
 | Memory search results | MEDIUM | Connect to /api/memory/search |
+
+---
+
+## Merge Status (2024-03-31)
+
+### Branches Merged
+- ✅ `Web.py>vue` merged into `master`
+- ✅ `origin/master` bug fixes incorporated
+
+### Current State
+- **Branch**: `master`
+- **web.py**: 1618 lines (reduced from 4309)
+- **Vue frontend**: `frontend/` directory with hot reload support
+- **`run()` method**: Restored for DumclawWeb class
+
+### Vue Frontend Components
+- HomeView.vue - Main control center UI
+- SettingsView.vue - Settings placeholder
+- SetupView.vue - Setup placeholder
+- RelayList.vue - Relay status component
+- SettingsModal.vue - Settings modal
+
+### CSS Porting Status
+- ✅ All CSS from web.py lines 1562-2900 ported
+- ✅ Ambient bars (top/bottom) using `.ambient-bar.top` + `body::after`
+- ✅ Scanlines effect
+- ✅ Tier-based glow effects
+- ✅ Panel styling
+
+### To Test
+```bash
+# Build Vue
+cd frontend && bun run build
+
+# Start Dumclaw
+cd .. && python -m dumclaw.main web
+```
+
+### Pending Tests
+- [ ] Web UI loads correctly
+- [ ] API endpoints respond (/api/status, /api/system-stats)
+- [ ] Tier switching works
+- [ ] Ambient lighting changes per tier
+- [ ] Conversation send/receive
