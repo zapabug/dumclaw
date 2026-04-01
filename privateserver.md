@@ -402,7 +402,7 @@ For full chunked support, would need a custom client that:
 
 | Priority | Task | Status |
 |----------|------|--------|
-| HIGH | Phase 1: Base64 file detection in DMs | TODO |
+| HIGH | Phase 1: Base64 file detection in DMs | IN PROGRESS |
 | MEDIUM | Phase 2: Blossom hash reference fetch | TODO |
 | LOW | Phase 3: Chunked events for large files | TODO |
 
