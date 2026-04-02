@@ -16,7 +16,7 @@ from .admin import (
     get_list_allowed_npub_skill,
     get_remove_allowed_npub_skill,
 )
-from .base import BaseSkill, SkillResult
+from .base import BaseSkill, SkillResult, SkillScope
 from .dm import DMSkill, get_dm_skill
 from .memory import (
     MemorySearchSkill,
@@ -50,6 +50,15 @@ def get_skill(name: str) -> BaseSkill | None:
 def get_all_skills() -> list[BaseSkill]:
     """Get all registered skills."""
     return list(SKILLS_REGISTRY.values())
+
+
+def get_skills_for_mode(mode: str) -> list[BaseSkill]:
+    """Get skills available for a specific mode."""
+    return [
+        skill
+        for skill in SKILLS_REGISTRY.values()
+        if mode in skill.scope.modes and skill.scope.user_enabled
+    ]
 
 
 def get_tools_definition() -> list[dict[str, Any]]:
@@ -139,6 +148,7 @@ def initialize_skills():
 __all__ = [
     "BaseSkill",
     "SkillResult",
+    "SkillScope",
     "DMSkill",
     "get_dm_skill",
     "SetAdminSkill",
@@ -160,6 +170,7 @@ __all__ = [
     "register_skill",
     "get_skill",
     "get_all_skills",
+    "get_skills_for_mode",
     "get_tools_definition",
     "get_tools_functions",
     "execute_skill",

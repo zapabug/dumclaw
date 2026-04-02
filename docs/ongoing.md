@@ -147,3 +147,20 @@ cd .. && python -m dumclaw.main web
 - [ ] Tier switching works
 - [ ] Ambient lighting changes per tier
 - [ ] Conversation send/receive
+
+---
+
+## Mode Differentiation System
+
+### Needs Testing
+- [ ] Skill retriever returns minimal skills: `["dm", "post", "reply"]`
+- [ ] "list skills" shows all skills with descriptions
+- [ ] Semantic retrieval works (if embedder available)
+- [ ] Keyword fallback works (no embedder)
+- [ ] Dum mode: Model outputs JSON, skill executes, Gerald speaks
+- [ ] Dum mode: Invalid JSON falls through to normal response
+- [ ] Agent mode: Mode routing based on config
+- [ ] `skills.minimal_presentation` config toggle works
+- [ ] `llm.tier` config (dum/agent/pro) routes correctly
+- [ ] `skills.semantic_retrieval` config works
+- [ ] `skills.max_skills_shown` config works

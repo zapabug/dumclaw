@@ -7,11 +7,14 @@ Main agent that coordinates LLM, memory, and skills.
 from typing import TYPE_CHECKING, Any
 
 from ..skills import (
+    SkillResult,
     execute_skill,
     get_all_skills,
     get_tools_functions,
     initialize_skills,
 )
+from .parsers.dum_parser import DumOutputParser
+from .skill_retriever import SkillRetriever
 
 if TYPE_CHECKING:
     from ..config import Config
@@ -37,6 +40,8 @@ class DumclawAgent:
         self.llm_client = llm_client
         self.memory_store = memory_store
         self._skills_initialized = False
+        self.skill_retriever = SkillRetriever(config)
+        self.parser = DumOutputParser()
 
     def _ensure_skills_initialized(self):
         """Initialize skills if not already done."""
@@ -58,6 +63,8 @@ class DumclawAgent:
         """
         Process a chat message.
 
+        Routes to appropriate mode handler based on config.
+
         Args:
             message: User message
             use_tools: Whether to enable skill execution
@@ -68,17 +75,130 @@ class DumclawAgent:
         """
         self._ensure_skills_initialized()
 
+        if not use_tools:
+            return await self._chat_no_tools(message)
+
+        mode = self.config.get("llm.tier", "agent")
+
+        if mode == "dum":
+            return await self.chat_dum(message)
+        elif mode == "agent":
+            return await self._chat_agent(message, max_tool_calls)
+        elif mode == "pro":
+            return await self._chat_pro(message)
+        else:
+            return await self._chat_agent(message, max_tool_calls)
+
+    async def _chat_agent(self, message: str, max_tool_calls: int) -> str:
+        """Agent mode: Native tool calling with minimal skill presentation."""
+        if self.config.get("skills.minimal_presentation", True):
+            return await self._chat_minimal(message, max_tool_calls)
+        return await self._chat_full(message, max_tool_calls)
+
+    async def _chat_pro(self, message: str) -> str:
+        """Pro mode: Route based on config (future: CVMI/cloud)."""
+        return await self._chat_agent(message, max_tool_calls=3)
+
+    async def _chat_no_tools(self, message: str) -> str:
+        """Chat without tools."""
+        system_hint = self._get_system_prompt()
+        messages = [
+            {"role": "system", "content": system_hint},
+            {"role": "user", "content": message},
+        ]
+        response = await self.llm_client.chat(
+            model=self.config.get("llm.model", "granite4:1b"),
+            messages=messages,
+        )
+        return response.message.content if hasattr(response, "message") else str(response)
+
+    async def _chat_minimal(self, message: str, max_tool_calls: int) -> str:
+        """Chat with minimal skill presentation (3-4 skills)."""
+        system_hint = self.skill_retriever.get_system_hint(message)
+        skill_names = self.skill_retriever.get_skill_names(message)
+
+        messages = [
+            {"role": "system", "content": system_hint},
+            {"role": "user", "content": message},
+        ]
+
+        all_tools = self.get_tools()
+        tools = [t for t in all_tools if getattr(t, "__name__", "") in skill_names]
+        tool_calls = 0
+
+        while tool_calls < max_tool_calls:
+            response = await self.llm_client.chat(
+                model=self.config.get("llm.model", "granite4:1b"),
+                messages=messages,
+                tools=tools if tools else None,
+            )
+
+            response_content = (
+                response.message.content if hasattr(response, "message") else str(response)
+            )
+
+            tool_calls_attr = getattr(response.message, "tool_calls", []) or []
+            if not tool_calls_attr:
+                return response_content
+
+            tool_calls += 1
+
+            for tool_call in tool_calls_attr:
+                function = tool_call.function
+                name = function.name
+                args = function.arguments
+
+                if isinstance(args, str):
+                    import json
+
+                    args = json.loads(args)
+
+                result = await execute_skill(name, **args)
+
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": tool_call.id,
+                                "type": "function",
+                                "function": {
+                                    "name": name,
+                                    "arguments": json.dumps(args)
+                                    if isinstance(args, dict)
+                                    else args,
+                                },
+                            }
+                        ],
+                    }
+                )
+
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_name": name,
+                        "content": result.message,
+                    }
+                )
+
+        final_response = await self.llm_client.chat(
+            model=self.config.get("llm.model", "granite4:1b"),
+            messages=messages,
+        )
+
+        return (
+            final_response.message.content
+            if hasattr(final_response, "message")
+            else str(final_response)
+        )
+
+    async def _chat_full(self, message: str, max_tool_calls: int) -> str:
+        """Full skill presentation (all skills with descriptions)."""
         messages = [
             {"role": "system", "content": self._get_system_prompt()},
             {"role": "user", "content": message},
         ]
-
-        if not use_tools:
-            response = await self.llm_client.chat(
-                model=self.config.get("llm.model", "granite4:1b"),
-                messages=messages,
-            )
-            return response.message.content if hasattr(response, "message") else str(response)
 
         tools = self.get_tools()
         tool_calls = 0
@@ -149,6 +269,59 @@ class DumclawAgent:
             if hasattr(final_response, "message")
             else str(final_response)
         )
+
+    async def chat_dum(self, message: str) -> str:
+        """Dum mode: Minimal context, Gerald's voice.
+
+        Model outputs JSON, Python parses and executes skill,
+        then Gerald speaks the result.
+        """
+        system_hint = self.skill_retriever.get_system_hint(message)
+
+        messages = [
+            {"role": "system", "content": system_hint},
+            {"role": "user", "content": message},
+        ]
+
+        response = await self.llm_client.chat(
+            model=self.config.get("llm.model_dum", "granite4:350m"),
+            messages=messages,
+        )
+
+        action_data = self.parser.parse(response.content)
+
+        if action_data:
+            valid, error = self.parser.validate(action_data)
+            if valid:
+                action = action_data.pop("action")
+                result = await execute_skill(action, **action_data)
+                return await self._gerald_response(result, action)
+            return error or "Invalid request"
+
+        return response.content
+
+    async def _gerald_response(self, result: "SkillResult", action: str) -> str:
+        """Gerald speaks (final response)."""
+        name = self.config.get("agent.name", "Gerald")
+        persona = self.config.get("agent.persona", "grumpy")
+
+        system_hint = f"""You are {name}, a {persona} AI assistant.
+
+'{action}' completed. Result: {result.message}
+
+Respond briefly in your voice."""
+
+        messages = [
+            {"role": "system", "content": system_hint},
+            {"role": "user", "content": "Acknowledge the result."},
+        ]
+
+        response = await self.llm_client.chat(
+            model=self.config.get("llm.model_dum", "granite4:350m"),
+            messages=messages,
+        )
+
+        return response.content if hasattr(response, "message") else str(response)
 
     def _get_system_prompt(self) -> str:
         """Get system prompt for the agent."""

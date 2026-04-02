@@ -11,6 +11,15 @@ from typing import Any
 from ..config import Config
 
 
+@dataclass
+class SkillScope:
+    """Defines which modes can access a skill."""
+
+    modes: set[str] = field(default_factory=lambda: {"dum", "agent", "pro"})
+    user_enabled: bool = True
+    requires_confirmation: bool = False
+
+
 def is_admin(npub: str) -> bool:
     """Check if an npub is the admin."""
     config = Config.load()
@@ -23,6 +32,7 @@ def is_admin(npub: str) -> bool:
 
     try:
         from nostr_sdk import PublicKey
+
         npub_hex = PublicKey.parse(npub).to_hex()
         admin_hex = PublicKey.parse(admin_npub).to_hex()
         return npub_hex.lower() == admin_hex.lower()
@@ -48,6 +58,7 @@ def is_allowed(npub: str) -> bool:
             return True
         try:
             from nostr_sdk import PublicKey
+
             npub_hex = PublicKey.parse(npub).to_hex()
             allowed_hex = PublicKey.parse(allowed).to_hex()
             if npub_hex.lower() == allowed_hex.lower():
@@ -132,6 +143,11 @@ class BaseSkill(ABC):
     def admin_only(self) -> bool:
         """Whether this skill can only be used by admin."""
         return self._admin_only
+
+    @property
+    def scope(self) -> SkillScope:
+        """Get the skill scope for mode filtering."""
+        return SkillScope()
 
     def get_definition(self) -> SkillDefinition:
         """Get the skill definition for LLM tool calling."""
