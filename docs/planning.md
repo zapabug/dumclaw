@@ -28,24 +28,53 @@
 
 ---
 
-## New Priority: Testing & Polish
+## 📋 Current Implementation
 
-**Core implementation complete. Testing and UX improvements next.**
+**See `docs/modediferentiations.md` for mode differentiation plan.**
 
-### Testing Checklist
+Current focus:
+- Phase 1: Skill Scope System
+- Phase 2: Dum Mode (JSON output, two-cycle execution)
+- Phase 3: Mode Routing
 
-- [x] `dumclaw web` → UI loads → chat works
-- [x] Model display shows correct model (not "unknown")
-- [x] Model switching works per tier
-- [x] Tier switching restores tier-specific model
-- [x] Relay status loads from config
-- [x] Npub displays from config after init
-- [x] Memory search returns results
-- [x] Memories encrypted (bunker or local key)
-- [x] `dumclaw memory stats` → shows count
-- [x] `dumclaw bunker connect` → bunker flow works (button wired, needs real bunker)
-- [x] Settings modal npubs management works
-- [x] Custom endpoint chat works (PRO tier)
+---
+
+## 🔮 Future Implementations
+
+### CVMI Integration (Phase 4)
+
+- [ ] `network/cvmi_client.py` - CVMI CLI subprocess client
+- [ ] Route to CVMI servers via Nostr
+- [ ] Prompt structuring via remote service
+
+### Memory Multi-Layer (Phase 5)
+
+- [ ] `memory/multi_layer.py` - Separate layers per mode
+- [ ] Session sharing between modes
+- [ ] User-controlled sharing
+
+### ContextVM MCP Marketplace
+
+- [ ] Connect to Nostr MCP marketplace
+- [ ] Purchase/rent skills via Lightning (CEP-8)
+- [ ] `cvmi serve` exposing Dumclaw skills
+
+---
+
+## 🧪 Testing Checklist
+
+- [ ] `dumclaw web` → UI loads → chat works
+- [ ] Model display shows correct model (not "unknown")
+- [ ] Model switching works per tier
+- [ ] Tier switching restores tier-specific model
+- [ ] Relay status loads from config
+- [ ] Npub displays from config after init
+- [ ] Memory search returns results
+- [ ] Memories encrypted (bunker or local key)
+- [ ] `dumclaw memory stats` → shows count
+- [ ] `dumclaw bunker connect` → bunker flow works
+- [ ] Settings modal npubs management works
+- [ ] Custom endpoint chat works (PRO tier)
 
 ### DM Skill System
 
@@ -61,7 +90,7 @@
 
 - [x] ContactsManager (`contacts.py`)
 - [x] Fetches Kind 3 events from admin's pubkey
-- [x] Caches contacts in `~/.dumclaw/contacts.json`
+- [x] Caches contacts in `~/.dumclaw/contacts.json`)
 - [x] On-demand sync when recipient not found
 
 ### Memory Layers (from WHY_DUMCLAW.md)
@@ -75,47 +104,7 @@ Layer 4: Identity & Values (who is this person) ✅
 
 ---
 
-## ✅ Completed Sprint: Core Foundation
-
-**All Days 1-6 complete. See build.md for details.**
-
-- [x] Network Layer (NostrKeypair, Nip46Signer)
-- [x] Runtime Layer (ModelDetector, DumclawAgent)
-- [x] Memory Layer (SQLite 3-layer + AES-256-GCM encryption)
-- [x] Wiring (wizard, main.py)
-- [x] Security & UI (allowed_npubs, npub toggle)
-- [x] LLM Provider Detection (auto-detect, model recommendations)
-- [x] GPU Detection (pynvml + nvidia-smi)
-
-**Remaining Testing:**
-- [ ] `dumclaw init` → wizard runs
-- [ ] `dumclaw web` → chat works
-- [ ] `dumclaw memory stats` → shows count
-- [ ] Bunker connection flow
-
----
-
-## Skill System Redesign
-
-Old thinking: Route message → execute skill
-New thinking: LLM has tools defined → native function calling
-
-- [ ] Define tools as JSON schema (weather, dm, post, memory_search)
-- [ ] Pass tools to Ollama chat() call
-- [ ] Agent loop until no more tool_calls
-- [ ] Skills become function definitions, not separate modules
-
----
-
-## Portable Identity
-
-- [ ] ~/.dumclaw/ export (tar + gpg encrypt)
-- [ ] ~/.dumclaw/ import
-- [ ] Test: move Dumclaw from laptop to server
-
----
-
-## Ideas / Brainstorm
+## 📚 Future Ideas
 
 ### Memory Features
 - [ ] Memory consolidation (summarize old conversations)
@@ -131,13 +120,15 @@ New thinking: LLM has tools defined → native function calling
 
 ### Elder Use Case
 - [ ] Family access to Gerald
-- [ ] Memory inheritance (what gets passed on)
+- [ ] Memory inheritance (what gets passed on?)
 - [ ] Voice simulation (optional, creepy but requested)
 
----
+### Portable Identity
+- [ ] ~/.dumclaw/ export (tar + gpg encrypt)
+- [ ] ~/.dumclaw/ import
+- [ ] Test: move Dumclaw from laptop to server
 
-## Nice to Have
-
+### Nice to Have
 - [ ] Blossom server integration (media stays local)
 - [ ] Nostr sync for memories (portable via relay)
 - [ ] Offline mode with cached models
@@ -146,7 +137,7 @@ New thinking: LLM has tools defined → native function calling
 
 ## ✅ Actually Working
 
-### Core (Days 1-6)
+### Core
 - [x] Web UI (`ui/web.py`) - FastAPI + HTML/CSS/JS
 - [x] CLI (`main.py`) - All commands wired
 - [x] Config system (`config/__init__.py`) - TOML
@@ -160,12 +151,8 @@ New thinking: LLM has tools defined → native function calling
 - [x] Skills (`skills/`) - BaseSkill, DMSkill
 - [x] Contacts (`contacts.py`) - ContactsManager
 
-### Future Ideas
-- [ ] Native tool calling (LLM has tools defined)
-- [ ] Portable identity (export/import ~/.dumclaw/)
-- [ ] Memory consolidation (summarize old conversations)
-- [ ] Nostr sync for memories (portable via relay)
-- [ ] Blossom server integration (media stays local)
+### Mode Differentiation (In Progress)
+- [ ] See `docs/modediferentiations.md`
 
 ### Remaining Testing
 - [ ] Test full bunker connection flow end-to-end
