@@ -1,88 +1,61 @@
-# Dumclaw v2 - Implementation Plan
+# Dumclaw Gerald Branch - Ongoing Tasks
 
-> **Status**: IN PROGRESS  
-> **Last Updated**: 2026-03-28
-
----
-
-## Day 1: Network Layer
-
-### `network/keys.py`
-- `NostrKeypair` class using `nostr_sdk.Keys`
-- `generate()`, `from_nsec()`, `npub`, `nsec` properties
-
-### `network/nip46.py`
-- `Nip46Signer` class for bunker support
-- `connect_uri()`, `get_public_key()`, `sign_event()`
-- `get_encryption_key()`, `set_encryption_key()`
-- `save()`, `load()` for connection state
+> **Purpose**: Job tracking for things implemented but NOT YET TESTED BY USER
+> **Branch**: gerald (DUM tier - old computer doing smart things via Nostr)
 
 ---
 
-## Day 2: Runtime Layer
+## Implemented (Waiting for User Testing)
 
-### `runtime/tier.py`
-- `ModelDetector` class
-- `detect()` → model name + tier
-- `format_detection_result()`
+### Phase 1: Base64 File Detection
+- [ ] listener.py: extract_base64_file() detects `data:` URLs in DMs
+- [ ] llm.py: gerald_reply() handles file_data context
+- [ ] 64KB size limit enforced
+- **Test**: Send DM with `data:image/png;base64,...`
 
-### `runtime/agent.py`
-- `DumclawAgent` class
-- `__init__(config)`, `chat(message) → str`
-- Wires: LLM + memory + Nostr (optional)
+### NIP-44 Migration
+- [x] listener.py: handle_nip04 → handle_nip44
+- [x] privateserver.md: NIP-04 → NIP-44
+- [x] AGENTS.md: NIP-04 → NIP-44
+- [x] nip44.py: Comment updated
+- **Status**: DONE
 
----
-
-## Day 3: Memory Layer (3-Layer + Encryption)
-
-### `memory/embedding.py`
-- `get_embedder()` → singleton
-- `embed(text)`, `embed_batch(texts)`
-
-### `memory/database.py`
-- SQLite 3-layer schema:
-  1. `interactions` - raw user/agent messages
-  2. `embeddings` - vector storage
-  3. `wisdom` - extracted facts
-- `add_interaction()`, `search()`, `get_memories_for_context()`
-
-### `memory/encrypted_store.py`
-- `EncryptedMemoryStore` class
-- AES-256-GCM encryption
-- Key from bunker or local `.key` file
-- `store()`, `retrieve()`, `search_memories()`
+### Private Server Architecture
+- [x] privateserver.md: Full architecture doc created
+- [x] Blossom server: Running at 127.0.0.1:3000
+- [x] strfry: Private (127.0.0.1)
+- [x] listener.py: SQLite PRUNE thread safety fix
+- [x] strfry_monitor.py: Debug logging added
 
 ---
 
-## Day 4: Wiring
+## Next Phases (Planned)
 
-### Fix `wizard.py`
-- 3-step flow: Name → Persona → Nostr
-- Create agent after config save
+### Phase 2: Blossom Hash Reference Fetch
+- Detect `sha256:` patterns in user messages
+- Add fetch_from_blossom() in llm.py
 
-### Fix `main.py`
-- All imports from correct modules
-- `dumclaw start`, `dumclaw web`, `dumclaw memory`
-
-### Update `build.md`
-- Source of truth - accurate status
+### Phase 3: Chunked Events for Large Files
+- Handle kind 30024 file chunks
+- Implement chunk reassembly
 
 ---
 
-## Acceptance Criteria
+## Testing Checklist
 
-- [ ] `dumclaw init` → wizard runs → agent created
-- [ ] `dumclaw web` → UI loads → chat works
-- [ ] `dumclaw memory stats` → shows count
-- [ ] Memories encrypted (bunker or local key)
-- [ ] `dumclaw signer connect` → bunker flow works
+- [ ] Send text DM → Gerald responds
+- [ ] Send DM with base64 image → Gerald sees file
+- [ ] GMSTR cron runs → posts to Nostr
+- [ ] strfry_monitor keeps things alive
 
 ---
 
-## Dependencies
+## Key Changes This Branch
 
-```
-nostr-sdk>=0.44.0  # Already in pyproject.toml
-ollama>=0.6.0      # Already added
-cryptography        # For AES-256-GCM
-```
+| Change | File | Status |
+|--------|------|--------|
+| Base64 file detection | listener.py:105 | Implemented |
+| NIP-44 (was NIP-04) | listener.py:360 | Done |
+| Privateserver doc | privateserver.md | Done |
+| SQLite thread safety | listener.py:71 | Fixed |
+| Debug logging | strfry_monitor.py | Done |

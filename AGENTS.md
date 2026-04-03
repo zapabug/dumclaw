@@ -1,41 +1,56 @@
 # Dumclaw Agent Reference
 
-> **Primary task:** Make Gerald work reliably.
-> Secondary task: DUM tier orchestration (future work).
+> **For agents operating in this repository**
+> This file provides build commands, code style, and conventions for agentic coding.
 
 ---
 
-## Philosophy
+## About This Project
 
-**"LLM is interface. Memory is intelligence."**
+**Location**: Original computer (not off-grid server)
+**Goal**: Old computer doing smart things via Nostr - private, sovereign AI infrastructure
 
-Modern models have native tool calling. The priority is memory retrieval, not skill routing.
+### Documentation Structure
+- `docs/planning.md` - Backlog/brainstorm ideas
+- `docs/ongoing.md` - Implemented but NOT TESTED BY USER
+- `docs/build.md` - Source of truth, implemented AND tested
+
+### Branch Context
+- **This branch (gerald)**: DUM tier - Gerald on old hardware
+- **Other branches**: v2 development (agents, build, planning)
+- **Do NOT mix**: Keep branch contexts separate
 
 ---
 
 ## Quick Commands
 
 ```bash
-# Install dependencies
+# Setup
 cd /home/tugajoe/develop/dumclaw
 source venv/bin/activate
 pip install -e ".[dev]"
 
-# Lint
-ruff check src/
+# Lint (all files)
+ruff check .
+
+# Lint specific file
+ruff check listener.py
 
 # Type check
 mypy src/dumclaw/
 
-# Run Dumclaw (starts strfry relay and monitor)
-cd /home/tugajoe/develop/dumclaw && bash start_dumclaw.sh
+# Run single test
+pytest tests/test_name.py::test_function -v
+
+# Run all tests
+pytest
+
+# Run Dumclaw (Gerald + strfry relay)
+bash start_dumclaw.sh
 
 # Run GMSTR manually
 python -u skills/gmstr/gmstr.py gm    # good morning
 python -u skills/gmstr/gmstr.py gn    # good night
-
-# GMSTR cron (add to crontab -e)
-# 0 9,21 * * * /home/tugajoe/develop/dumclaw/skills/gmstr/gmstr_cron.sh
 ```
 
 ---
@@ -46,30 +61,92 @@ python -u skills/gmstr/gmstr.py gn    # good night
 /home/tugajoe/develop/dumclaw/
 ├── listener.py          # WebSocket client - receives DMs via strfry
 ├── publisher.py         # Async note/DM sending
-├── llm.py               # Gerald brain - 2-prompt pattern (intent + reply)
+├── llm.py               # Gerald brain - 2-prompt pattern
 ├── strfry_monitor.py   # Auto-restart strfry and listener
 ├── config.py            # Keys and config
-├── start_dumclaw.sh     # Orchestrates: strfry, strfry_monitor
+├── nip44.py             # NIP-44 decryption
+├── start_dumclaw.sh     # Orchestrator
 │
-├── src/dumclaw/         # V2 modular system (not yet connected)
+├── src/dumclaw/         # V2 modular system
 │   ├── llm/             # LLM module
 │   ├── memory/          # Memory system
 │   ├── network/         # Nostr keys, NIP-46
-│   ├── runtime/        # Agent, tier detection
+│   ├── runtime/         # Agent, tier detection
 │   └── ui/             # Web UI
 │
-├── tools/skills/        # Modular skills (discoverable)
-│   ├── runtime/         # Registry, controller, executor
-│   ├── weather/        # Weather skill
-│   ├── nostr_dm/       # DM skill
-│   └── nostr_note/     # Note skill
-│
+├── tools/skills/        # Modular skills
 ├── skills/gmstr/        # GMSTR skill (cron-based)
-│   ├── gmstr.py        # Main logic (2-prompt: intent + reply)
-│   └── gmstr_cron.sh   # Cron script (preferred over scheduler.py)
-│
-└── venv/               # Python virtual environment
+├── docs/                # Documentation
+└── venv/                # Python virtual environment
 ```
+
+---
+
+## Code Style
+
+### Ruff Configuration (pyproject.toml)
+```toml
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "C4"]
+ignore = ["E501"]
+```
+
+### MyPy Configuration
+```toml
+[tool.mypy]
+python_version = "3.11"
+strict = true
+```
+
+### Conventions
+
+| Rule | Standard |
+|------|----------|
+| **Indentation** | 4 spaces (not tabs) |
+| **Quotes** | Single quotes `'` (prefer) |
+| **Strings** | f-strings preferred |
+| **Type hints** | Required (strict mode) |
+| **Line length** | Max 100 characters |
+| **Imports** | stdlib → third-party → local |
+
+### Import Order
+```python
+# stdlib
+import json
+import os
+import time
+
+# third-party
+import requests
+import websockets
+from pynostr import ...
+
+# local
+from config import PRIVATE_KEY
+from llm import ask_llm
+```
+
+### Function Annotations
+```python
+def process_command(sender_pubkey: str, plaintext: str, file_data: dict | None = None) -> None:
+    """Handle command with file data support."""
+    ...
+```
+
+### Error Handling
+- Use descriptive error messages
+- Log errors with context
+- Never expose secrets in errors
+
+### Naming
+- **Functions**: snake_case `get_db()`, `extract_base64_file()`
+- **Classes**: PascalCase `NostrKeypair`, `DumclawAgent`
+- **Constants**: UPPER_SNAKE `RELAY`, `PRUNE_INTERVAL`
+- **Private**: prefix underscore `_internal_func()`
 
 ---
 
@@ -83,7 +160,7 @@ User DM → strfry relay → listener.py (WebSocket)
                               ↓
                          llm.py (LLM decides action)
                               ↓
-                         publisher.py (send response)
+                         publisher.py (response)
 ```
 
 ### listener.py
@@ -91,143 +168,58 @@ User DM → strfry relay → listener.py (WebSocket)
 - Subscribes to NIP-44 (kind 4) and NIP-17 (kind 1059) DMs
 - Only accepts from ALLOWED_PUBKEYS
 - Uses seen_events.db for deduplication
-- Enqueues commands for processing
+- Thread-safe SQLite connections (one per thread)
 
-### bridge.py (DEPRECATED - no longer needed)
-- Was used to republish DMs from public relay to local strfry
-- No longer needed since strfry policy.py filters at relay level
-- Can be safely removed
+### llm.py
+- Uses `granite4:1b` via Ollama (port 11434)
+- 2-prompt pattern for DUM tier (never 1 prompt):
+  1. Intent prompt: Extract action + entities
+  2. Reply prompt: Format in Gerald's voice
+- Timeout: 300 seconds (old hardware)
 
 ### publisher.py
 - Async note/DM sending
 - Connects to wss://relay.primal.net
 
-### llm.py
-- Uses `granite4:1b` via Ollama (port 11434)
-- Gerald persona: grumpy, sarcastic, reluctant assistant
-- Tool routing: reply, note, weather, dm
-- 3 retries with exponential backoff
-
----
-
-## Gmstr Skill
-
-GMSTR posts gm/gn (good morning/good night) to Nostr twice daily.
-
-### Flow
-```
-1. Fetch admin posts (last 12h via websocat)
-2. Gerald LLM analyzes posts for sentiment
-3. Generate gm/gn text based on vibe
-4. Post to Nostr
-```
-
-### Cron Setup
-```bash
-# Add to crontab (crontab -e):
-0 9,21 * * * /home/tugajoe/develop/dumclaw/skills/gmstr/gmstr_cron.sh >> /home/tugajoe/develop/dumclaw/logs/gmstr.log 2>&1
-```
-
-### Testing
-```bash
-cd /home/tugajoe/develop/dumclaw
-source venv/bin/activate
-python -u skills/gmstr/gmstr.py gm
-```
-
 ---
 
 ## DUM Tier Notes
 
-**Models:** granite4:1b (current), granite 350m (planned)
+**NEVER 1 PROMPT ON DUM TIER**
 
-**Goal:** Turn old devices into slow but working LLM-capable local AI agents.
+Small LLM models (granite 350m-1b) need help. Always use 2+ prompts.
 
-### NEVER 1 PROMPT ON DUM TIER
+```python
+# 1. Intent: Extract what user wants
+intent = extract_intent(user_prompt)  # {"action": "dm", "recipient": "alex"}
 
-Small LLM models (granite 350m-1b) need help. Always use 2+ prompts:
+# 2. Execute skill
+result = execute_skill(intent)
 
-**2-Prompt Pattern:**
+# 3. Format in Gerald's voice
+reply = format_gerald_reply(result, message_hint)
 ```
-1. Intent Prompt: Extract intent + entities (action, recipient, message_hint)
-2. Reply Prompt: Format result in Gerald's voice using message_hint
-```
-
-**Example flow:**
-```
-User: "send a dm to alex saying hello"
-
-Intent LLM → {"action": "dm", "recipient": "alex", "message_hint": "hello"}
-Execute → send_dm_to("alex", "hello")
-Reply LLM → "Ugh. Another human wants me to message alex. Fine. DM sent. ⚡️"
-```
-
-### strfry_monitor.py
-
-Auto-restart script that keeps Gerald running:
-- Monitors strfry relay (process + port)
-- Auto-restarts strfry if it dies
-- Auto-restarts listener.py if it dies
-- Logs to `logs/strfry_monitor.log`
-
-Run via: `bash start_dumclaw.sh` (starts strfry + strfry_monitor.py)
-
----
-
-## Code Style
-
-- **Ruff:** line-length 100, rules: E, F, W, I, N, UP, B, C4
-- **MyPy:** strict mode, Python 3.11
-- **Type hints:** Required
-- **Formatting:** 4-space indent, f-strings, single quotes
-- **Imports:** stdlib → third-party → local
-
----
-
-## Current Status
-
-### Working
-- [x] listener.py - receives DMs from strfry
-- [x] publisher.py - sends notes/DMs
-- [x] llm.py - Ollama calls with Gerald persona (2-prompt pattern)
-- [x] strfry relay with auto-restart via strfry_monitor.py
-- [x] GMSTR via system crontab (gmstr_cron.sh)
-- [x] Gmstr posts to Nostr (needs admin posts on relay)
-
-### Known Issues
-- Relay timeouts on public relays (use local strfry)
-- Only 1 post found on public relays for admin (ODELL)
-- No formal tests - manual testing only
-
-### PC Constraints
-- LLM takes ~1 min to load on old hardware
-- Use timeout 300 for Ollama calls
 
 ---
 
 ## Testing
 
-**Manual testing approach:**
-
 ```bash
-# Test full Gerald flow
+# Manual testing
 cd /home/tugajoe/develop/dumclaw
 source venv/bin/activate
 bash start_dumclaw.sh
 
 # Check logs
 tail -f logs/listener.log
-tail -f logs/bridge.log
 
-# Test GMSTR
-python -u skills/gmstr/gmstr.py gm
+# Test base64 extraction
+python -c "
+from listener import extract_base64_file
+result = extract_base64_file('data:image/png;base64,iVBORw0KGgo=')
+print(result)
+"
 ```
-
-**Log locations:**
-- `logs/listener.log` - DM processing
-- `logs/bridge.log` - Bridge status
-- `logs/gmstr.log` - GMSTR runs
-- `logs/strfry_relay.log` - Local relay
 
 ---
 
@@ -236,8 +228,26 @@ python -u skills/gmstr/gmstr.py gm
 | Component | Files |
 |-----------|-------|
 | LLM | `llm.py`, `src/dumclaw/llm/ollama.py` |
-| Nostr | `listener.py`, `bridge.py`, `publisher.py` |
+| Nostr | `listener.py`, `publisher.py`, `nip44.py` |
 | Config | `config.py`, `src/dumclaw/config/__init__.py` |
-| Skills | `tools/skills/runtime/registry.py`, `skills/gmstr/gmstr.py` |
+| Skills | `tools/skills/runtime/registry.py` |
 | Memory | `src/dumclaw/memory/database.py` |
 | Web UI | `src/dumclaw/ui/web.py` |
+
+---
+
+## Current Branch Status (gerald)
+
+This branch focuses on DUM tier - making old computers do smart things via Nostr.
+
+### Working
+- [x] NIP-44/NIP-17 DM handling
+- [x] Base64 file detection in DMs (64KB limit)
+- [x] strfry relay with auto-restart
+- [x] GMSTR cron-based posting
+- [x] Blossom server at 127.0.0.1:3000
+
+### Known Constraints
+- LLM takes ~1 min to load on old hardware
+- Use timeout 300 for Ollama calls
+- Only text-based testing (no formal test suite)
