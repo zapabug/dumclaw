@@ -16,10 +16,20 @@ echo "================================"
 
 STRFRY_DIR="/home/tugajoe/strfry"
 DUMCLAW_DIR="/home/tugajoe/develop/dumclaw"
+BLOSSOM_DIR="/home/tugajoe/blossom"
 PUBKEY="a706b9fc4cf02962e8760b6a9609c749d226a643529b31bb198b95cca6a5bee9"
 
 echo "Dumclaw dir: $DUMCLAW_DIR"
 echo "Strfry dir: $STRFRY_DIR"
+echo "Blossom dir: $BLOSSOM_DIR"
+
+################################
+# Start Tor (for Blossom .onion access)
+################################
+echo "Starting Tor..."
+mkdir -p $DUMCLAW_DIR/logs/tor
+tor --daemonize --Log "$DUMCLAW_DIR/logs/tor/tor.log" 2>/dev/null || echo "Tor already running"
+sleep 5
 
 ################################
 # Start Ollama
@@ -65,7 +75,16 @@ python3 -u strfry_monitor.py > logs/strfry_monitor.log 2>&1 &
 sleep 2
 
 ################################
-# 3. Start Gerald listener (receives DMs, posts, replies)
+# 4. Start Blossom server (file storage)
+################################
+echo "Starting Blossom..."
+cd $BLOSSOM_DIR || exit
+/home/tugajoe/.deno/bin/deno run -A main.ts config.yml > $DUMCLAW_DIR/logs/blossom.log 2>&1 &
+BLOSSOM_PID=$!
+sleep 2
+
+################################
+# 5. Start Gerald listener (receives DMs, posts, replies)
 #    Now started by strfry_monitor when it detects listener not running
 ################################
 # echo "Starting Gerald listener..."
@@ -75,15 +94,26 @@ sleep 2
 
 sleep 2
 
+# Get Blossom .onion address
+echo ""
+echo "Getting Blossom .onion address..."
+sleep 3
+ONION_ADDR=$(sudo cat /var/lib/tor/blossom/hostname 2>/dev/null || echo "not available yet")
+echo "Blossom .onion: $ONION_ADDR"
+
 echo ""
 echo "================================"
 echo "Dumclaw started"
 echo "================================"
 echo ""
 echo "Start order:"
-echo "  1. strfry relay (private local relay)"
-echo "  2. bridge.py (syncs DMs from public relay)"
-echo "  3. strfry_monitor.py (auto-restart strfry + listener)"
+echo "  1. Tor (SOCKS proxy for Blossom)"
+echo "  2. strfry relay (private local relay)"
+echo "  3. bridge.py (syncs DMs from public relay)"
+echo "  4. strfry_monitor.py (auto-restart strfry + listener)"
+echo "  5. Blossom (file storage via Tor)"
+echo ""
+echo "Blossom .onion: $ONION_ADDR"
 echo ""
 echo "GMSTR: use system crontab (not scheduler.py)"
 echo "  0 9,21 * * * /home/tugajoe/develop/dumclaw/skills/gmstr/gmstr_cron.sh"
