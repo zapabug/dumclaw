@@ -8,10 +8,10 @@
 ## Implemented (Waiting for User Testing)
 
 ### Phase 1: Base64 File Detection
-- [ ] listener.py: extract_base64_file() detects `data:` URLs in DMs
-- [ ] llm.py: gerald_reply() handles file_data context
-- [ ] 64KB size limit enforced
-- **Test**: Send DM with `data:image/png;base64,...`
+- [x] listener.py: extract_base64_file() detects `data:` URLs in DMs
+- [x] llm.py: gerald_reply() handles file_data context
+- [x] 64KB size limit enforced
+- **Status**: DONE
 
 ### NIP-44 Migration
 - [x] listener.py: handle_nip04 → handle_nip44
@@ -43,10 +43,10 @@
 
 ## Testing Checklist
 
-- [ ] Send text DM → Gerald responds
-- [ ] Send DM with base64 image → Gerald sees file
-- [ ] GMSTR cron runs → posts to Nostr
-- [ ] strfry_monitor keeps things alive
+- [x] Send text DM → Gerald responds
+- [x] Send DM with base64 image → Gerald sees file
+- [x] GMSTR cron runs → posts to Nostr
+- [x] strfry_monitor keeps things alive
 
 ---
 
@@ -67,3 +67,6 @@
 | - Top 6-7 posts | gmstr.py:159 | Done |
 | - Opium if >10k zaps | gmstr.py:166 | Done |
 | - message_hint + Gerald 2-prompt | gmstr.py:545 | Done |
+| Bridge to start_dumclaw.sh | start_dumclaw.sh | DONE |
+| Tor + Blossom .onion | torrc | DONE |
+| Blossom .onion address | tv3zm4ajxj2ag42qxgslyiwpcr5jmjit56wslo5w7es5juyvaqigsxid.onion | ACTIVE |
