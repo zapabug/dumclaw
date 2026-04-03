@@ -24,7 +24,7 @@ echo "================================"
 
 STRFRY_DIR="/home/tugajoe/strfry"
 DUMCLAW_DIR="/home/tugajoe/develop/dumclaw"
-BLOSSOM_DIR="/home/tugajoe/blossom"
+BLOSSOM_DIR="/home/tugajoe/blossom-server"
 PUBKEY="a706b9fc4cf02962e8760b6a9609c749d226a643529b31bb198b95cca6a5bee9"
 
 echo "Dumclaw dir: $DUMCLAW_DIR"
@@ -88,7 +88,7 @@ sleep 2
 ################################
 echo "Starting Blossom..."
 cd $BLOSSOM_DIR || exit
-/home/tugajoe/.deno/bin/deno run -A main.ts config.yml > $DUMCLAW_DIR/logs/blossom.log 2>&1 &
+/home/tugajoe/.deno/bin/deno run -A main.ts $BLOSSOM_DIR/config.yml > $DUMCLAW_DIR/logs/blossom.log 2>&1 &
 BLOSSOM_PID=$!
 sleep 2
 
