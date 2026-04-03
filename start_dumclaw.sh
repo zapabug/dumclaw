@@ -1,15 +1,23 @@
 #!/bin/bash
-echo "Stopping previous Dumclaw processes..."
 
-pkill -f listener.py
-pkill -f bridge.py
-pkill -f "strfry sync"
-pkill -f "strfry relay"
-pkill -f strfry_monitor.py
-pkill -f ollama
+echo "================================"
+echo "Stopping previous Dumclaw processes..."
+echo "================================"
+
+# Stop all services first
+echo "Stopping all services..."
+pkill -f listener.py 2>/dev/null
+pkill -f bridge.py 2>/dev/null
+pkill -f "strfry sync" 2>/dev/null
+pkill -f "strfry relay" 2>/dev/null
+pkill -f strfry_monitor.py 2>/dev/null
+pkill -f ollama 2>/dev/null
+pkill -f "deno.*main.ts" 2>/dev/null
+pkill -f "tor " 2>/dev/null
 
 sleep 2
 
+echo ""
 echo "================================"
 echo "Starting Dumclaw..."
 echo "================================"
