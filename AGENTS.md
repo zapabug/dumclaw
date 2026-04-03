@@ -79,7 +79,7 @@ python -u skills/gmstr/gmstr.py gn    # good night
 ```
 User DM → strfry relay → listener.py (WebSocket)
                               ↓
-                         decrypt (NIP-04/NIP-17)
+                         decrypt (NIP-44/NIP-17)
                               ↓
                          llm.py (LLM decides action)
                               ↓
@@ -88,7 +88,7 @@ User DM → strfry relay → listener.py (WebSocket)
 
 ### listener.py
 - Connects to local strfry: `ws://127.0.0.1:7777`
-- Subscribes to NIP-04 (kind 4) and NIP-17 (kind 1059) DMs
+- Subscribes to NIP-44 (kind 4) and NIP-17 (kind 1059) DMs
 - Only accepts from ALLOWED_PUBKEYS
 - Uses seen_events.db for deduplication
 - Enqueues commands for processing

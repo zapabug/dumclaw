@@ -92,7 +92,7 @@ Mobile → chunked events (kind 30024) → strfry → reconstruct → llm.py →
 
 | Kind | Description | Current |
 |------|-------------|---------|
-| 4 | Encrypted DM (NIP-04) | ✅ Working |
+| 4 | Encrypted DM (NIP-44) | ✅ Working |
 | 1059 | Gift wrap (NIP-17) | ✅ Working |
 | 1 | Text note | ✅ For responses |
 
@@ -247,13 +247,13 @@ def handle_file_chunk(event):
 |-------|------------|-------|
 | **Relay** | strfry policy.py - npub allowlist | strfry |
 | **Listener** | ALLOWED_PUBKEYS in listener.py | listener.py |
-| **Files** | NIP-98 (Blossom) / NIP-04 (DM) | Per endpoint |
+| **Files** | NIP-98 (Blossom) / NIP-44 (DM) | Per endpoint |
 
 ### Encryption
 
 | Content Type | Encryption |
 |--------------|-------------|
-| Text DMs | NIP-04 / NIP-17 (already implemented) |
+| Text DMs | NIP-44 / NIP-17 (already implemented) |
 | File chunks | Optional: encrypt with recipient npub |
 | Blossom uploads | NIP-98 (Nostr-signed auth) |
 
@@ -416,6 +416,6 @@ This architecture provides:
 - ✅ **Identity-gated**: Only allowed npubs can interact
 - ✅ **Event-driven**: All communication via Nostr
 - ✅ **Hybrid file handling**: Small in DMs, large via Blossom
-- ✅ **Encryption**: NIP-04/NIP-17 for DMs, NIP-98 for Blossom
+- ✅ **Encryption**: NIP-44/NIP-17 for DMs, NIP-98 for Blossom
 
 The AI node is not a server — it's a Nostr participant.

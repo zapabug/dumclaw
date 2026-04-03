@@ -245,13 +245,13 @@ def unwrap_gift_wrap(event):
 def on_open(ws):
     print("Connected to relay")
 
-    # NIP-04 DMs: use current timestamp as since
+    # NIP-44 DMs: use current timestamp as since
     since_dm = int(time.time())
 
     # NIP-17 gift wraps: use 2-day window (covers randomized timestamps)
     since_gw = int(time.time()) - NIP17_SINCE_WINDOW
 
-    # Subscription 1: NIP-04 legacy DMs (kind 4)
+    # Subscription 1: NIP-44 DMs (kind 4)
     sub_id_dm = f"gerald-dm-{uuid.uuid4().hex[:8]}"
     req_dm = [
         "REQ",
@@ -263,7 +263,7 @@ def on_open(ws):
         }
     ]
     ws.send(json.dumps(req_dm))
-    print(f"NIP-04 subscription sent: {sub_id_dm} (since={since_dm})")
+    print(f"NIP-44 subscription sent: {sub_id_dm} (since={since_dm})")
 
     # Subscription 2: NIP-17 gift wraps (kind 1059) with bounded window
     sub_id_gw = f"gerald-gw-{uuid.uuid4().hex[:8]}"
@@ -342,7 +342,7 @@ def on_message(ws, message):
     print(f"EVENT RECEIVED: kind={kind} id={event_id[:16]}...")
 
     if kind == 4:
-        handle_nip04(event)
+        handle_nip44(event)
     elif kind == 1059:
         handle_nip17(event)
     else:
@@ -357,16 +357,16 @@ def on_close(ws, close_status_code, close_msg):
     print(f"WS CLOSED: status={close_status_code} msg={close_msg}")
 
 
-def handle_nip04(event):
-    """Handle a legacy NIP-04 encrypted DM (kind 4)."""
+def handle_nip44(event):
+    """Handle a NIP-44 encrypted DM (kind 4)."""
     sender = event["pubkey"]
 
     if sender not in ALLOWED_PUBKEYS:
-        print(f"NIP-04 DM from unauthorized pubkey {sender[:16]}... — ignored")
+        print(f"NIP-44 DM from unauthorized pubkey {sender[:16]}... — ignored")
         return
 
     try:
-        print("Decrypting NIP-04 DM...")
+        print("Decrypting NIP-44 DM...")
         dm = EncryptedDirectMessage.from_event(event)
         plaintext = dm.decrypt(PRIVATE_KEY.hex())
         print(f"DM from {sender[:16]}...: {plaintext}")
@@ -375,7 +375,7 @@ def handle_nip04(event):
         # Enqueue instead of blocking
         command_queue.put((sender, plaintext, file_data))
     except Exception as e:
-        print(f"NIP-04 decrypt failed: {e}")
+        print(f"NIP-44 decrypt failed: {e}")
 
 
 def handle_nip17(event):
