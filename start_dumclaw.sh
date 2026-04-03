@@ -36,7 +36,8 @@ echo "Blossom dir: $BLOSSOM_DIR"
 ################################
 echo "Starting Tor..."
 mkdir -p $DUMCLAW_DIR/logs/tor
-tor --daemonize --Log "$DUMCLAW_DIR/logs/tor/tor.log" 2>/dev/null || echo "Tor already running"
+pkill -f "tor " 2>/dev/null
+tor > $DUMCLAW_DIR/logs/tor/tor.log 2>&1 &
 sleep 5
 
 ################################
