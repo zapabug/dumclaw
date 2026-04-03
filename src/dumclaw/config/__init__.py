@@ -11,6 +11,10 @@ from typing import Any
 import tomli
 import tomli_w
 
+# Data directory for Dumclaw
+DUMCLAW_DATA_DIR = Path.home() / ".dumclaw"
+CLIENT_KEYS_FILE = DUMCLAW_DATA_DIR / "client_keys.json"
+
 DEFAULT_CONFIG = {
     "agent": {
         "name": "Dumclaw",
@@ -114,6 +118,7 @@ class Config:
             config.data = DEFAULT_CONFIG.copy()
 
         config._expand_paths()
+        config.ensure_keys()
         return config
 
     @classmethod
@@ -241,6 +246,49 @@ class Config:
         for key in ["data_dir", "workspace_dir", "skills_dir"]:
             path = self.get_path(key.replace("_dir", ""))
             path.mkdir(parents=True, exist_ok=True)
+
+    def ensure_keys(self, force_regenerate: bool = False):
+        """
+        Ensure Dumclaw client keys exist at startup.
+
+        Creates ~/.dumclaw/client_keys.json with a new keypair if it doesn't exist.
+        Also saves the key to config as signing.client_nsec for easy access.
+
+        Args:
+            force_regenerate: If True, always generate new keys (for QR setup flow)
+        """
+        global CLIENT_KEYS_FILE, DUMCLAW_DATA_DIR
+
+        DUMCLAW_DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+        if not force_regenerate and CLIENT_KEYS_FILE.exists():
+            try:
+                with open(CLIENT_KEYS_FILE) as f:
+                    keys_data = json.load(f)
+                if keys_data.get("client_nsec"):
+                    self.set("signing.client_nsec", keys_data["client_nsec"])
+                    return
+            except Exception:
+                pass
+
+        try:
+            from nostr_sdk import Keys
+
+            keys = Keys.generate()
+            nsec = keys.secret_key().to_hex()
+            npub = keys.public_key().to_hex()
+
+            keys_data = {
+                "client_nsec": nsec,
+                "client_npub": npub,
+            }
+
+            with open(CLIENT_KEYS_FILE, "w") as f:
+                json.dump(keys_data, f, indent=2)
+
+            self.set("signing.client_nsec", nsec)
+        except ImportError:
+            pass
 
 
 def load_config(config_path: str | None = None) -> Config:

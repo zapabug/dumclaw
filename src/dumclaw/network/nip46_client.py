@@ -12,6 +12,7 @@ import json
 import time
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
 
 from nostr_sdk import (
     Event,
@@ -27,6 +28,7 @@ from nostr_sdk import (
 
 NIP46_KIND = 24133
 NIP46_RELAYS = ["wss://relay.damus.io", "wss://relay.primal.net", "wss://nip17.com"]
+CLIENT_KEYS_FILE = Path.home() / ".dumclaw" / "client_keys.json"
 
 
 def parse_bunker_uri(uri: str) -> dict | None:
@@ -447,13 +449,18 @@ async def connect_to_bunker(
 
     config = Config.load()
 
-    # Load saved client keys from QR setup, or generate new ones for Paste URI
+    # Load saved client keys from config (ensure_keys() created them at startup)
     saved_nsec = config.get("signing.client_nsec")
 
     if saved_nsec:
         local_keys = Keys.parse(saved_nsec)
     else:
         local_keys = Keys.generate()
+        new_nsec = local_keys.secret_key().to_hex()
+        new_npub = local_keys.public_key().to_hex()
+        config.set("signing.client_nsec", new_nsec)
+        config.save()
+        CLIENT_KEYS_FILE.write_text(json.dumps({"client_nsec": new_nsec, "client_npub": new_npub}))
 
     # Get relays to use - CRITICAL for reconnection
     all_relays = set()

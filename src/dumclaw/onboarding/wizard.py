@@ -233,7 +233,10 @@ def run_wizard(name: str | None = None, force: bool = False, defaults: bool = Fa
             try:
                 import qrcode
 
+                from dumclaw.config import Config
                 from dumclaw.setup.flow import SetupFlow
+
+                config = Config.load()
 
                 setup = SetupFlow()
                 qr_data = setup.generate_qr_data(relays=relays)
@@ -267,26 +270,21 @@ def run_wizard(name: str | None = None, force: bool = False, defaults: bool = Fa
                 try:
                     import asyncio
 
-                    from dumclaw.config import Config
-
                     actual_bunker_pubkey = asyncio.run(setup.wait_for_connection(timeout=60))
                     if actual_bunker_pubkey:
                         print(f"\n{GREEN}Bunker connected!{RESET}")
                         print("Connection established - you are responsible for this app")
 
-                        # Save config with complete session info
-                        config_test = Config.load()
-                        config_test.set("signing.bunker_pubkey", actual_bunker_pubkey)
-                        config_test.set("signing.client_nsec", setup.keys.secret_key().to_hex())
+                        config.set("signing.bunker_pubkey", actual_bunker_pubkey)
+                        config.set("signing.client_nsec", setup.keys.secret_key().to_hex())
                         if isinstance(setup.state.relays, list):
-                            config_test.set("signing.relays", json.dumps(setup.state.relays))
+                            config.set("signing.relays", json.dumps(setup.state.relays))
                         else:
-                            config_test.set("signing.relays", setup.state.relays)
-                        # Save bunker secret if available
+                            config.set("signing.relays", setup.state.relays)
                         if setup.state.secret:
-                            config_test.set("signing.bunker_secret", setup.state.secret)
+                            config.set("signing.bunker_secret", setup.state.secret)
                             print("Bunker secret saved")
-                        config_test.save()
+                        config.save()
                         print("Configuration saved!")
                         print(
                             "Use 'set admin <npub>' to set your npub (will request Amber approval)"

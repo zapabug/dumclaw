@@ -1,213 +1,249 @@
-# NIP-46 QR Code Connection - What We Learned
+# NIP-46 Bunker Connection Guide
 
-## Summary
+## Overview
 
-The QR code flow for NIP-46 (remote signer) authentication now works correctly. The key insight was that the handshake protocol has specific requirements that NDK's built-in `NDKNip46Signer.blockUntilReady()` wasn't handling correctly for the QR flow.
+NIP-46 defines remote signing over Nostr relays. A client talks to a separate signer (bunker), so signing keys can stay outside the app.
 
-## The Problem
+**Key concept**: The bunker holds your actual keys. Dumclaw generates a **temporary client keypair** just for communicating with the bunker.
 
-### Why NDK's `blockUntilReady()` Failed
+## Connection Flow (Per NIP-46)
 
-NDK's `NDKNip46Signer.blockUntilReady()` has a bug for the QR code flow:
-
-```typescript
-// From NDK source: src/signers/nip46/index.ts
-public async blockUntilReady(): Promise<NDKUser> {
-    // ...
-    return new Promise((resolve, reject) => {
-        const connectParams = [this.userPubkey ?? ""];
-        if (this.secret) connectParams.push(this.secret);
-
-        this.rpc.sendRequest(this.bunkerPubkey, "connect", connectParams, 24133, (response: NDKRpcResponse) => {
-            if (response.result === "ack") {
-                this.getPublicKey().then((pubkey) => {
-                    this.userPubkey = pubkey;  // BUG: This sets userPubkey to pubkey
-                    this._user = this.ndk.getUser({ pubkey });
-                    resolve(this._user);
-                });
-            }
-        });
-    });
-}
-
-public async getPublicKey(): Promise<Hexpubkey> {
-    if (this.userPubkey) return this.userPubkey;  // BUG: Returns early if userPubkey is set!
-    // ...
-}
-```
-
-**The Bug**: After `connect` returns ACK, `blockUntilReady()` calls `getPublicKey()`. But `getPublicKey()` checks `if (this.userPubkey)` and returns early - meaning it returns the **passphrase pubkey** (the temp key) instead of the actual user's pubkey from the bunker.
-
-### Why the Paste Flow Worked
-
-The paste flow works because the bunker URI contains a `pubkey` parameter that sets the user's pubkey directly:
+### QR Code Flow (Client-Initiated)
 
 ```
-bunker://ed199f...?pubkey=<actual_user_pubkey>&secret=...
+1. Dumclaw generates temporary client keypair (client_pubkey)
+2. Dumclaw creates nostrconnect:// URI with client_pubkey + secret + relays
+3. User scans QR with bunker app (e.g., Amber)
+4. Bunker connects to Dumclaw's relays and sends connect response
+5. Dumclaw receives "ack" - connection established
+6. Dumclaw calls get_public_key to learn actual user pubkey
+7. Session saved for future reconnection
 ```
 
-This bypasses the buggy code path because the userPubkey is already set.
+### Connection Methods
 
-## The Solution
-
-### Manual Handshake Implementation
-
-We implemented the NIP-46 handshake manually for the QR code flow:
-
-```typescript
-const initiateNip46Connection = async () => {
-    // 1. Generate a temporary key pair
-    const tempPrivKeyBytes = generateSecretKey();
-    const tempPubKeyHex = getPublicKey(tempPrivKeyBytes);
-    const localSigner = new NDKPrivateKeySigner(tempPrivKeyBytes);
-
-    // 2. Create connect URI for QR code display
-    const connectUri = `nostrconnect://${tempPubKeyHex}?relay=wss://nsec.app&...`;
-    displayQRCode(connectUri);  // User scans with Amber
-
-    // 3. Subscribe to responses
-    const filter = { kinds: [24133], '#p': [tempPubKeyHex], since: now - 10 };
-    subscription = ndk.subscribe(filter);
-
-    // 4. Send connect request (NO secret for QR flow)
-    const connectRequest = { id: "request_id", method: "connect", params: [tempPubKeyHex] };
-    const encryptedConnect = await nip44Encrypt(tempPrivKeyBytes, bunkerPubkey, JSON.stringify(connectRequest));
-    await publishEncryptedEvent(24133, bunkerPubkey, encryptedConnect);
-
-    // 5. Wait for ACK
-    subscription.on('event', async (event) => {
-        const response = JSON.parse(nip44Decrypt(tempPrivKeyBytes, event.pubkey, event.content));
-
-        if (response.result === "ack") {
-            // 6. IMPORTANT: Send get_public_key WITHOUT secret
-            // Connection is already established after ACK!
-            const getPkRequest = { id: "new_id", method: "get_public_key", params: [] };
-            const encryptedRequest = await nip44Encrypt(tempPrivKeyBytes, event.pubkey, JSON.stringify(getPkRequest));
-            await publishEncryptedEvent(24133, event.pubkey, encryptedRequest);
-        }
-
-        // 7. Receive and use the actual public key
-        if (response.result && response.result !== "ack" && isValidHex(response.result)) {
-            const actualUserPubkey = response.result;  // This is the real user pubkey
-            // Use this for login
-        }
-    });
-};
-```
-
-## Key Lessons
-
-### 1. Don't Trust NDK's `blockUntilReady()` for QR Flow
-
-```typescript
-// WRONG for QR flow - will return passphrase pubkey instead of user pubkey
-const signer = new NDKNip46Signer(ndk, bunkerUri, localSigner);
-const user = await signer.blockUntilReady();  // Buggy!
-```
-
-### 2. After ACK, Connection IS Established - No Secret Needed
-
-```typescript
-// WRONG - Don't include secret with get_public_key after ACK
-const params = [tempPubKeyHex, secret];  // Wrong!
-const request = { method: "get_public_key", params };
-
-// CORRECT - No secret needed after ACK
-const params = [];
-const request = { method: "get_public_key", params };  // Correct!
-```
-
-### 3. ID Matching is Asymmetric
-
-The bunker may respond with a different ID than you sent. Check `result === "ack"` instead of ID matching for ACK:
-
-```typescript
-// WRONG - ID may not match
-if (response.id === connectRequestId && response.result === "ack") { ... }
-
-// CORRECT - Check result directly
-if (response.result === "ack") { ... }
-```
-
-### 4. For QR Flow, Don't Convert to bunker:// URI
-
-```typescript
-// WRONG - Converts to bunker:// which NDK handles differently
-const bunkerUri = convertNostrconnectToBunker(connectUri);
-const signer = new NDKNip46Signer(ndk, bunkerUri, localSigner);
-
-// CORRECT - Use manual handshake for QR flow
-// Parse the pubkey from nostrconnect:// for manual handling
-const url = new URL(connectUri);
-const passphrasePubkey = url.hostname;  // Use this directly
-```
-
-### 5. Always Validate Received Pubkeys
-
-```typescript
-const isValidHex = (str) => str && str.length === 64 && /^[a-fA-F0-9]+$/.test(str);
-
-if (response.result && isValidHex(response.result)) {
-    const userPubkey = response.result;
-    // Safe to use
-}
-```
+| Method | Description | Use Case |
+|--------|-------------|----------|
+| `nostrconnect://` | Client-initiated via QR | Mobile apps (Amber) |
+| `bunker://` | Signer-initiated | Paste URI flow |
 
 ## Session Persistence
 
-When saving the session, construct the payload manually:
+### What to Save
 
-```typescript
-// DON'T rely on signer.toPayload() after manual handshake
-// const payload = signer.toPayload();  // Will fail!
+After successful connection, save these for reconnection:
 
-// DO construct the payload manually
-const payloadObj = {
-    type: "nip46",
-    payload: {
-        bunkerPubkey: bunkerPubkey,
-        userPubkey: actualUserPubkey,  // From get_public_key response
-        relayUrls: NIP46_RELAYS,
-        secret: null,  // No secret for QR flow
-        localSignerPayload: localSignerPrivateKey,
-        nip05: null,
-    },
-};
-const payload = JSON.stringify(payloadObj);
-saveToDb(payload);
+```python
+{
+    "bunker_pubkey": "hex...",
+    "client_nsec": "hex...",        # Dumclaw's temp key (from keys.json)
+    "user_pubkey": "hex...",        # Actual user's pubkey from bunker
+    "relays": ["wss://relay1", ...],
+    "secret": "base64..."           # Optional, for reconnect
+}
 ```
 
-## Complete Working Code
+### Saved Locations
 
-See `src/hooks/useAuth.ts` - look for `initiateNip46Connection` function for the complete implementation.
+| Data | Location | Purpose |
+|------|----------|---------|
+| `client_nsec` | `~/.dumclaw/keys.json` | Dumclaw's temp signing key |
+| `bunker_pubkey` | `~/.config/dumclaw/config.toml` | Bunker's identity |
+| `user_pubkey` | `~/.config/dumclaw/config.toml` | Actual user pubkey |
+| `relays` | `~/.config/dumclaw/config.toml` | Relays for reconnection |
 
-## NIP-46 Relay Configuration
+### Session Restoration
 
-```typescript
-const NIP46_RELAYS = ['wss://nsec.app', 'wss://relay.damus.io', 'wss://relay.primal.net'];
+On restart, Dumclaw:
+1. Loads saved `client_nsec` from `keys.json`
+2. Loads `bunker_pubkey` and `relays` from config
+3. Reconnects using same client keypair
+4. Calls `get_public_key` to verify identity
+5. Resumes normal operation
+
+## Reconnection Logic
+
+### Key Insight: Same Client Keypair = Same Session
+
+The NIP-46 protocol uses the **client keypair** to maintain session identity. As long as Dumclaw uses the same `client_nsec`:
+- The bunker recognizes the client
+- No need to re-scan QR code
+- Session persists across restarts
+
+### Relays Priority
+
+For reconnection, try relays in this order:
+1. Saved client relays (from QR setup)
+2. Bunker-provided relays (from `switch_relays`)
+3. Default relays: `wss://relay.primal.net`, `wss://relay.snort.social`, `wss://nos.lol`
+
+## Relay Requirements
+
+### Client Must Listen On
+Dumclaw must be reachable on relays listed in the QR code. The bunker sends responses to these relays.
+
+### Bunker Must Listen On  
+The bunker sends responses to relays it can reach. Both sides need **at least one common relay**.
+
+### Auth Challenges (NIP-42)
+Some relays (like `nip17.com`) require `AUTH` before accepting subscriptions. Handle this by:
+- Ignoring relay if AUTH fails
+- Trying alternative relays
+- Documenting which relays work for your bunker
+
+## NIP-46 Methods
+
+| Method | Params | Description |
+|--------|--------|-------------|
+| `connect` | `[pubkey, secret, perms]` | Establish connection |
+| `get_public_key` | `[]` | Get user's actual pubkey |
+| `sign_event` | `[event_json]` | Request event signing |
+| `nip44_encrypt` | `[pubkey, plaintext]` | Encrypt content |
+| `nip44_decrypt` | `[pubkey, ciphertext]` | Decrypt content |
+| `switch_relays` | `[]` | Get updated relay list |
+
+## Implementation Notes
+
+### Encryption
+- All requests/responses use **NIP-44** encryption
+- Client encrypts to `bunker_pubkey`
+- Bunker encrypts to `client_pubkey`
+
+### Event Format (Kind 24133)
+```json
+{
+  "kind": 24133,
+  "pubkey": "<client_pubkey>",
+  "content": "<nip44(encrypted_request)>",
+  "tags": [["p", "<bunker_pubkey>"]]
+}
 ```
 
-These relays are used for:
-1. Including in the QR code URI
-2. Subscribing to NIP-46 responses
-3. Publishing NIP-46 requests
+### Response Handling
+- After `connect` returns `"ack"`, connection is established
+- Call `get_public_key` with **empty params** after ack
+- Bunker may respond with different ID than sent - check `result` field
 
-## Testing Checklist
+## Dumclaw Specific
 
-- [ ] QR code displays correctly
-- [ ] Amber scans and shows connection prompt
-- [ ] User approves in Amber
-- [ ] ACK is received
-- [ ] get_public_key returns actual user pubkey (not passphrase)
-- [ ] Session saves correctly
-- [ ] Session restores on page reload
-- [ ] Can sign events after restoration
+### File Locations
+```
+~/.dumclaw/
+  keys.json           # Client keypair (nsec)
+  setup_state.json    # QR setup state
+  memories.db         # Encrypted memory store
 
-## Common Errors
+~/.config/dumclaw/
+  config.toml         # All configuration
+```
 
-| Error | Cause | Fix |
-|-------|-------|-----|
-| `padded hex string expected` | Trying to npubEncode non-hex or wrong value | Validate pubkey is 64-char hex |
-| `NIP-46 signer not fully initialized` | Missing required fields for toPayload() | Construct payload manually |
-| `Connection timed out` | Relay connectivity or subscription issue | Check relay URLs, verify subscription |
-| Returns wrong pubkey | Using NDK's blockUntilReady() | Implement manual handshake |
+### Config Keys
+```toml
+[signing]
+bunker_pubkey = "hex..."
+client_nsec = "hex..."
+user_pubkey = "hex..."
+relays = '["wss://..."]'
+bunker_secret = "base64..."
+
+[agent]
+npub = "hex..."  # Same as user_pubkey after connect
+```
+
+## Common Issues
+
+| Issue | Cause | Solution |
+|-------|-------|----------|
+| Timeout waiting for "ack" | Bunker not on these relays | Use same relays as bunker |
+| AUTH challenges | Relay requires auth | Try different relays |
+| Session not restored | Wrong client_nsec | Use same keys.json |
+| Wrong pubkey returned | Using cached pubkey | Call get_public_key fresh |
+
+## Bugs Fixed During Implementation
+
+### Bug 1: Mutable Default Crashed Setup
+
+**Error:**
+```
+mutable default <class 'list'> for field relays is not allowed
+```
+
+**Cause:** `SetupState` dataclass had `relays: list = []` which Python doesn't allow.
+
+**Fix:**
+```python
+from dataclasses import dataclass, field
+
+@dataclass
+class SetupState:
+    relays: list = field(default_factory=list)  # Use default_factory
+```
+
+### Bug 2: QR Flow Failed Under 10 Seconds
+
+**Symptom:** Code timed out after ~10s instead of waiting the full 60s timeout.
+
+**Root Cause:** Exception handling issues in asyncio tasks:
+
+1. `asyncio.wait(timeout=...)` with `FIRST_COMPLETED` exits when first task completes
+2. Inner `wait_for(recv(), timeout=5)` raises `TimeoutError` on timeout
+3. `CancelledError` from outer timeout propagated and killed task
+4. `task.result()` re-raised exception, breaking the loop
+5. Total wait ≈ 10s instead of 60s
+
+**Fix:** Proper exception handling at each level:
+
+```python
+# Inside recv loop - continue on timeout, don't break
+try:
+    msg = await asyncio.wait_for(ws.recv(), timeout=5)
+except TimeoutError:
+    continue  # Keep waiting, don't break
+except asyncio.CancelledError:
+    break  # Only break on actual cancellation
+except Exception as e:
+    continue  # Other errors - keep waiting
+
+# Outer wait - catch CancelledError separately
+try:
+    done, pending = await asyncio.wait(tasks, timeout=timeout, return_when=FIRST_COMPLETED)
+except asyncio.CancelledError:
+    # Clean up
+    for task in tasks:
+        if not task.done():
+            task.cancel()
+```
+
+### Bug 3: Didn't Recognize Ack Format
+
+**Symptom:** Bunker sent response but code didn't recognize it as "ack".
+
+**Cause:** Code only checked for exact `"ack"` string, but some bunkers return:
+```json
+{"result": "dJpsdxP2EDokpTz8..., "}
+```
+The result is a secret + `", "` suffix.
+
+**Fix:**
+```python
+result = response.get("result", "")
+# Check for "ack" OR secret format (ends with ", ")
+if result == "ack" or (isinstance(result, str) and result.endswith(", ")):
+    # Extract secret if provided
+    if isinstance(result, str) and result.endswith(", "):
+        self.state.secret = result[:-2]
+    # Connection established!
+```
+
+### Key Lessons
+
+1. **Always handle `asyncio.CancelledError`** - It's a `BaseException`, not `Exception`
+2. **Don't break on recv timeout** - Use `continue` to keep the outer timer running
+3. **Test ack formats** - Different bunkers may return different ack formats
+4. **Keys persist sessions** - Same `client_nsec` = same session, no re-scan needed
+
+## Reference
+
+- [NIP-46 Specification](https://github.com/nostr-protocol/nips/blob/master/46.md)
+- [Amber (Android Signer)](https://github.com/greenart7c3/Amber)
+- [Nostalgia Compass - NIP-46](https://nostrcompass.org/en/topics/nip-46/)
