@@ -518,11 +518,11 @@ def runGmstr(post_type: str | None = None) -> dict:
     posts_text = "\n".join([
         f"- {p.get('content', '')[:80]}" for p in top_6_7
     ])
-    hint_prompt = f"""Summarize these top posts in 1-2 sentences (vibe/focus):
+    hint_prompt = f"""Summarize vibe from {len(top_6_7)} posts with {total_zaps} total zaps:
 
 {posts_text}
 
-Summary:"""
+1-2 sentence summary:"""
 
     try:
         message_hint = call_ollama(hint_prompt, max_tokens=50)
@@ -534,7 +534,7 @@ Summary:"""
     print(f"  Message hint: {message_hint[:60]}...")
 
     # Gerald 2-prompt: intent → reply
-    final_text = generate_gerald_reply(post_type, message_hint, is_opium)
+    final_text = generate_gerald_reply(post_type, message_hint, total_zaps, is_opium)
 
     # Post to Nostr
     print("\n[POSTING] Posting to Nostr...")
@@ -554,7 +554,7 @@ Summary:"""
     }
 
 
-def generate_gerald_reply(post_type: str, message_hint: str, is_opium: bool = False) -> str:
+def generate_gerald_reply(post_type: str, message_hint: str, total_zaps: int, is_opium: bool = False) -> str:
     """Gerald 2-prompt: generate gm/gn text from message_hint."""
     time_context = "morning" if post_type == "gm" else "night"
     persona_msg = "You are OPIUM - grumpy but euphoric, celebrating zaps." if is_opium else "You are Gerald - grumpy, sarcastic, reluctant assistant."
@@ -573,6 +573,7 @@ JSON only:"""
 Generate a {time_context} greeting.
 
 Context: {message_hint}
+Total zaps since last gmstr: {total_zaps}
 
 Requirements:
 - 1-3 sentences
