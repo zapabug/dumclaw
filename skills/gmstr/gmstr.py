@@ -100,8 +100,7 @@ def fetch_admin_posts(since: int) -> list[dict]:
                 {
                     "authors": [admin_npub],
                     "kinds": [1],
-                    "since": since,
-                    "limit": 5
+                    "since": since
                 }
             ]) + "\nCLOSED\n"
             
@@ -138,25 +137,44 @@ SUMMARIZE_TO_CHARS = 100
 EUPHORIC_IMAGE_PROMPT = "celebration, golden sunrise, joy, orange light, fireworks, bitcoin energy"
 
 
-def sort_by_zaps(posts: list[dict]) -> dict:
-    """Python: sort posts and find top zapped."""
+def tally_and_sort_posts(posts: list[dict]) -> tuple[dict, list[dict]]:
+    """Sort posts by zaps→comments→reposts, tally total zaps, return top + top 6-7."""
     if not posts:
-        return {"content": "", "zaps": 0, "index": -1}
-    
-    print(f"  Found {len(posts)} posts, sorting by zaps...")
+        return {"content": "", "zaps": 0, "index": -1}, []
+
+    print(f"  Found {len(posts)} posts, sorting...")
+
     for i, post in enumerate(posts):
         post["index"] = i
-        post["zap_count"] = post.get("zap_count", random.randint(1, 100))
-    
-    top = max(posts, key=lambda p: p.get("zap_count", 0))
+        zaps = post.get("zap_count", random.randint(1, 100))
+        comments = len(post.get("replies", []))
+        reposts = len(post.get("repost", []))
+        post["score"] = zaps * 100 + comments * 10 + reposts
+
+    total_zaps = sum(p.get("zap_count", 0) for p in posts)
+    print(f"  Total zaps since last gmstr: {total_zaps}")
+
+    posts.sort(key=lambda p: p["score"], reverse=True)
+    top_6_7 = posts[:7]
+
+    print(f"  Top 6-7 posts by score:")
+    for i, p in enumerate(top_6_7):
+        print(f"    {i+1}. {p.get('zap_count', 0)} zaps, score={p['score']}: {p.get('content', '')[:40]}...")
+
+    top = posts[0]
     zaps = top.get("zap_count", 0)
-    print(f"  Top post: {top.get('content', '')[:50]}... ({zaps} zaps)")
-    
-    if zaps >= ZAP_EUPHORIC_THRESHOLD:
-        top["is_euphoric"] = True
-        print(f"  EUPHORIC! (10k+ zaps)")
-    
-    return top
+    print(f"  Top post: {zaps} zaps ({top.get('content', '')[:40]}...)")
+
+    if total_zaps > ZAP_EUPHORIC_THRESHOLD:
+        print(f"  OPIUM MODE! ({total_zaps} zaps > 10k)")
+
+    return {"content": top.get("content", ""), "zaps": zaps, "total_zaps": total_zaps}, top_6_7
+
+
+def sort_by_zaps(posts: list[dict]) -> dict:
+    """Legacy: sort posts and find top zapped."""
+    result, _ = tally_and_sort_posts(posts)
+    return result
 
 
 def summarize_post(content: str) -> str:
@@ -470,27 +488,60 @@ def runGmstr(post_type: str | None = None) -> dict:
 
     start_publisher()
 
-    # Step 1: Fetch recent posts (look back 3 days for content to analyze)
-    print("\n[1/3] Fetching recent posts...")
-    last_time = int(time.time()) - 86400 // 2  # 12 hours
-    print(f"  Fetching posts since: {datetime.fromtimestamp(last_time)}")
+    # Step 1: Get last gmstr time
+    last_time = get_last_post_time(post_type)
+    if last_time == 0:
+        last_time = int(time.time()) - 86400 * 3  # Default: 3 days
+    print(f"\n[1/4] Fetching posts since: {datetime.fromtimestamp(last_time)}")
 
-    # Step 2: Fetch posts
-    print("\n[2/3] Fetching posts from relay...")
+    # Step 2: Fetch ALL posts since last gmstr
+    print("\n[2/4] Fetching posts from relay...")
     posts = fetch_admin_posts(last_time)
     print(f"  Found {len(posts)} posts")
 
-    # Step 3: Sort by zaps + Gerald LLM
-    print("\n[3/3] Gerald analyzing posts...")
-    top_post = sort_by_zaps(posts)
-    final_text, top_event_id = comment_on_results(top_post, posts, post_type)
+    if not posts:
+        print("  No posts found!")
+        return {"type": post_type, "error": "no posts"}
 
-    # Post to Nostr with reference to top post
+    # Step 3: Tally zaps, sort by zaps→comments→reposts, get top 6-7
+    print("\n[3/4] Sorting and tallying...")
+    top_data, top_6_7 = tally_and_sort_posts(posts)
+    total_zaps = top_data.get("total_zaps", 0)
+
+    # Determine opium mode
+    is_opium = total_zaps > ZAP_EUPHORIC_THRESHOLD
+    persona = "OPIUM" if is_opium else "GERALD"
+    print(f"  Persona: {persona} (total_zaps: {total_zaps})")
+
+    # Generate message_hint from top 6-7 posts
+    print("\n[4/4] Generating message hint...")
+    posts_text = "\n".join([
+        f"- {p.get('content', '')[:80]}" for p in top_6_7
+    ])
+    hint_prompt = f"""Summarize these top posts in 1-2 sentences (vibe/focus):
+
+{posts_text}
+
+Summary:"""
+
+    try:
+        message_hint = call_ollama(hint_prompt, max_tokens=50)
+        message_hint = message_hint.strip()[:100]
+    except Exception as e:
+        print(f"  Hint error: {e}")
+        message_hint = f"vibes from {len(top_6_7)} posts"
+
+    print(f"  Message hint: {message_hint[:60]}...")
+
+    # Gerald 2-prompt: intent → reply
+    final_text = generate_gerald_reply(post_type, message_hint, is_opium)
+
+    # Post to Nostr
     print("\n[POSTING] Posting to Nostr...")
-    event_id = post_gmgn(post_type, final_text, reply_to=top_event_id)
+    event_id = post_gmgn(post_type, final_text)
 
     print(f"\n{'='*50}")
-    print("DONE!")
+    print(f"DONE! Total zaps: {total_zaps} | Persona: {persona}")
     print(f"{'='*50}")
 
     return {
@@ -498,8 +549,61 @@ def runGmstr(post_type: str | None = None) -> dict:
         "text": final_text,
         "event_id": event_id,
         "posts_analyzed": len(posts),
-        "top_zaps": top_post.get("zap_count", 0)
+        "total_zaps": total_zaps,
+        "persona": persona
     }
+
+
+def generate_gerald_reply(post_type: str, message_hint: str, is_opium: bool = False) -> str:
+    """Gerald 2-prompt: generate gm/gn text from message_hint."""
+    time_context = "morning" if post_type == "gm" else "night"
+    persona_msg = "You are OPIUM - grumpy but euphoric, celebrating zaps." if is_opium else "You are Gerald - grumpy, sarcastic, reluctant assistant."
+
+    # Intent: what does user want
+    intent_prompt = f"""User wants to post a {time_context} greeting.
+Message hint: {message_hint}
+
+Extract: {{"action": "note", "message_hint": "brief description"}}
+
+JSON only:"""
+
+    # Reply: format in Gerald/Opium voice
+    reply_prompt = f"""{persona_msg}
+
+Generate a {time_context} greeting.
+
+Context: {message_hint}
+
+Requirements:
+- 1-3 sentences
+- Grumpy but { "euphoric about zaps" if is_opium else "sarcastic about mankind" }
+- Include ⚡️
+- End with "{post_type}"
+- Mankind not humans
+
+Reply with just the text:"""
+
+    try:
+        intent_response = call_ollama(intent_prompt, max_tokens=50)
+        import json
+        try:
+            intent = json.loads(intent_response.strip())
+            message_hint = intent.get("message_hint", message_hint)
+        except:
+            pass
+    except:
+        pass
+
+    try:
+        response = call_ollama(reply_prompt, max_tokens=80)
+        if response and len(response) > 5:
+            result = response.strip()
+            print(f"  Gerald: {result[:60]}...")
+            return result
+    except Exception as e:
+        print(f"  Error: {e}")
+
+    return f"Ugh. {time_context}. Another cycle. ⚡️ {post_type}"
 
 
 if __name__ == "__main__":

@@ -60,5 +60,10 @@
 | SQLite thread safety | listener.py:71 | Fixed |
 | Debug logging | strfry_monitor.py | Done |
 | PRUNE column fix | seen_events.db | FIXED |
-| GMSTR limit 5 posts | gmstr.py:104 | Done |
-| GMSTR shorter prompts | gmstr.py:288 | Done |
+| GMSTR new flow | gmstr.py | DONE |
+| - Fetch ALL since last gmstr | gmstr.py:104 | Done |
+| - Sort zaps→comments→reposts | gmstr.py:159 | Done |
+| - Tally total zaps | gmstr.py:159 | Done |
+| - Top 6-7 posts | gmstr.py:159 | Done |
+| - Opium if >10k zaps | gmstr.py:166 | Done |
+| - message_hint + Gerald 2-prompt | gmstr.py:545 | Done |
