@@ -101,7 +101,7 @@ def fetch_admin_posts(since: int) -> list[dict]:
                     "authors": [admin_npub],
                     "kinds": [1],
                     "since": since,
-                    "limit": 50
+                    "limit": 5
                 }
             ]) + "\nCLOSED\n"
             
@@ -285,20 +285,11 @@ def analyze_intent(top_post: dict, posts: list[dict], post_type: str) -> dict:
     top_content = top_post.get('content', '')[:150] if top_post else ""
     top_zaps = top_post.get('zap_count', 0)
     
-    intent_prompt = f"""Analyze these posts and extract the vibe/sentiment.
+    intent_prompt = f"""Get vibe from top post ({top_zaps} zaps): {top_content[:80]}
 
-Posts (sorted by zaps - most important first, ignore rest):
-{posts_text}
+Return: {{"sentiment": "1 sentence", "focus": "brief"}}
 
-Focus on top post ({top_zaps} zaps): {top_content}
-
-Return a JSON object with:
-{{
-  "sentiment": "1-2 sentence vibe summary (bullish/bearish/excited/bored/etc)",
-  "focus": "what's worth commenting on from top zapped posts"
-}}
-
-Reply with ONLY JSON:"""
+JSON only:"""
 
     try:
         response = call_ollama(intent_prompt, max_tokens=100)

@@ -59,3 +59,6 @@
 | Privateserver doc | privateserver.md | Done |
 | SQLite thread safety | listener.py:71 | Fixed |
 | Debug logging | strfry_monitor.py | Done |
+| PRUNE column fix | seen_events.db | FIXED |
+| GMSTR limit 5 posts | gmstr.py:104 | Done |
+| GMSTR shorter prompts | gmstr.py:288 | Done |
