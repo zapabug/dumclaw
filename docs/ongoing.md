@@ -2,30 +2,64 @@
 
 > **Purpose**: Job tracking for things implemented but NOT YET TESTED BY USER
 > **Branch**: gerald (DUM tier - old computer doing smart things via Nostr)
+> **Goal**: MVP testing for "Dumclaw for anyone" - runs on old devices, Pi 8GB, minimal resources
 
 ---
 
-## Implemented (Waiting for User Testing)
+## MVP Test Plan (Dumclaw for Anyone)
 
-### Phase 1: Base64 File Detection
-- [x] listener.py: extract_base64_file() detects `data:` URLs in DMs
-- [x] llm.py: gerald_reply() handles file_data context
-- [x] 64KB size limit enforced
-- **Status**: DONE
+### Phase 1: Resource Test
 
-### NIP-44 Migration
-- [x] listener.py: handle_nip04 → handle_nip44
-- [x] privateserver.md: NIP-04 → NIP-44
-- [x] AGENTS.md: NIP-04 → NIP-44
-- [x] nip44.py: Comment updated
-- **Status**: DONE
+| Test | How | Expected |
+|------|-----|----------|
+| RAM usage (idle) | `free -h` | <500MB |
+| RAM usage (350m active) | During LLM call | ~1.3GB |
+| CPU usage | `top` during inference | Spikes only when LLM runs |
+| Laptop slowdown | Subjective | Should be usable |
 
-### Private Server Architecture
-- [x] privateserver.md: Full architecture doc created
-- [x] Blossom server: Running at 127.0.0.1:3000
-- [x] strfry: Private (127.0.0.1)
-- [x] listener.py: SQLite PRUNE thread safety fix
-- [x] strfry_monitor.py: Debug logging added
+### Phase 2: Functionality Test
+
+| Test | How | Expected |
+|------|-----|----------|
+| DM → Gerald → Reply | Send DM via public relay | Reply received |
+| Bridge syncing | `tail logs/bridge.log` | Events being republished |
+| Start/stop scripts | Run `bash start/stop_dumclaw.sh` | Clean start/stop |
+
+### Phase 3: Connectivity Test
+
+| Test | How | Expected |
+|------|-----|----------|
+| Blossom via Tor | Access .onion via Tor browser | Upload/download works |
+| .onion address | From mobile/Tor browser | Accessible |
+
+### Phase 4: Documentation
+
+- [ ] Quick start guide for "anyone"
+- [ ] Minimum hardware requirements
+- [ ] Troubleshooting guide
+
+---
+
+## MVP Requirements (Dumclaw for Anyone)
+
+### Hardware Minimum
+
+| Component | Minimum | Recommended |
+|-----------|---------|-------------|
+| RAM | 2GB | 8GB (Pi) |
+| Storage | SD card + USB for Blossom | 1TB HDD |
+| OS | Raspberry Pi OS / Debian | Latest |
+
+### Module Requirements
+
+| Module | Required | Notes |
+|--------|----------|-------|
+| strfry | Yes | Local Nostr relay |
+| bridge.py | Yes | Syncs from public relay |
+| listener.py | Yes | Gerald DM processor |
+| Blossom | Optional | File storage |
+| Ollama | Optional | LLM inference |
+| Tor | Optional | Mobile access |
 
 ---
 
