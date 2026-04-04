@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -28,28 +29,28 @@ class CronJob:
     status: str = "idle"
     last_result: str = ""
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
     @staticmethod
-    def from_dict(data: dict) -> CronJob:
+    def from_dict(data: dict[str, Any]) -> CronJob:
         return CronJob(**data)
 
 
 class CronScheduler:
     """Background asyncio scheduler for cron jobs."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._jobs: dict[str, CronJob] = {}
         self._running = False
-        self._task: asyncio.Task | None = None
-        self._handlers: dict[str, Callable] = {}
+        self._task: asyncio.Task[None] | None = None
+        self._handlers: dict[str, Callable[..., Any]] = {}
         self._load()
 
-    def register_handler(self, skill_name: str, handler: Callable):
+    def register_handler(self, skill_name: str, handler: Callable[..., Any]) -> None:
         self._handlers[skill_name] = handler
 
-    def _load(self):
+    def _load(self) -> None:
         if not CRON_FILE.exists():
             return
         try:
@@ -59,7 +60,7 @@ class CronScheduler:
         except Exception as e:
             logger.error(f"Failed to load cron jobs: {e}")
 
-    def _save(self):
+    def _save(self) -> None:
         CRON_FILE.parent.mkdir(parents=True, exist_ok=True)
         try:
             CRON_FILE.write_text(json.dumps([j.to_dict() for j in self._jobs.values()], indent=2))
@@ -149,7 +150,7 @@ class CronScheduler:
             return False
         return now >= job.next_run
 
-    async def start(self):
+    async def start(self) -> None:
         """Start the background scheduler loop."""
         if self._running:
             return
@@ -157,7 +158,7 @@ class CronScheduler:
         self._task = asyncio.create_task(self._run_loop())
         logger.info("Cron scheduler started")
 
-    async def stop(self):
+    async def stop(self) -> None:
         """Stop the background scheduler loop."""
         self._running = False
         if self._task:
@@ -168,7 +169,7 @@ class CronScheduler:
                 pass
         logger.info("Cron scheduler stopped")
 
-    async def _run_loop(self):
+    async def _run_loop(self) -> None:
         while self._running:
             try:
                 now = time.time()
@@ -182,7 +183,7 @@ class CronScheduler:
                 logger.error(f"Cron loop error: {e}")
                 await asyncio.sleep(10)
 
-    async def _execute_job(self, job: CronJob):
+    async def _execute_job(self, job: CronJob) -> None:
         logger.info(f"Executing cron job: {job.name}")
         job.status = "running"
 

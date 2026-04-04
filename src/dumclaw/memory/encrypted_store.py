@@ -2,6 +2,7 @@ import base64
 import os
 import pickle
 from pathlib import Path
+from typing import Any
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -47,7 +48,8 @@ class EncryptedMemoryStore:
 
     async def store(self, role: str, content: str) -> None:
         encrypted_content = self._encrypt(content)
-        content_id = self.db.add_interaction(role, encrypted_content)
+        encrypted_b64 = base64.b64encode(encrypted_content).decode()
+        content_id = self.db.add_interaction(role, encrypted_b64)
         vector = embed(content)
         self.db.add_embedding(content_id, pickle.dumps(vector), "nomic-embed-text")
 
@@ -60,7 +62,7 @@ class EncryptedMemoryStore:
 
     async def search_memories(
         self, query: str, limit: int = 5
-    ) -> list[tuple[dict, float]]:
+    ) -> list[tuple[dict[str, Any], float]]:
         results = []
         rows = self.db.search_by_embedding(query, limit)
         for row in rows:

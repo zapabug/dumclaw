@@ -7,7 +7,7 @@ Manages on-demand model loading/unloading for resource efficiency.
 import asyncio
 import time
 from enum import Enum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from ..config import Config
@@ -21,23 +21,23 @@ class SessionState(Enum):
 
 
 class SessionManager:
-    def __init__(self, config: "Config"):
+    def __init__(self, config: "Config") -> None:
         self.config = config
         self.state = SessionState.IDLE
-        self._idle_timer: asyncio.Task | None = None
+        self._idle_timer: asyncio.TimerHandle | None = None
         self._last_activity: float = 0
 
     @property
     def mode(self) -> str:
-        return self.config.get("session.mode", "on_demand")
+        return str(self.config.get("session.mode", "on_demand"))
 
     @property
     def idle_timeout(self) -> int:
-        return self.config.get("session.idle_timeout_seconds", 300)
+        return int(self.config.get("session.idle_timeout_seconds", 300))
 
     @property
     def keep_warm(self) -> int:
-        return self.config.get("session.keep_warm_seconds", 60)
+        return int(self.config.get("session.keep_warm_seconds", 60))
 
     async def start_session(self) -> bool:
         if self.state == SessionState.ACTIVE:
@@ -80,7 +80,7 @@ class SessionManager:
 
         return True
 
-    async def ping(self):
+    async def ping(self) -> None:
         self._last_activity = time.time()
         if self.mode == "on_demand":
             self._start_idle_timer()
@@ -91,13 +91,13 @@ class SessionManager:
     def get_state_value(self) -> str:
         return self.state.value
 
-    def get_websocket_update(self) -> dict:
+    def get_websocket_update(self) -> dict[str, Any]:
         return {
             "action": "session_state",
             "state": self.state.value,
         }
 
-    def _start_idle_timer(self):
+    def _start_idle_timer(self) -> None:
         self._cancel_idle_timer()
         if self.mode == "always_on":
             return
@@ -108,12 +108,12 @@ class SessionManager:
             lambda: asyncio.create_task(self.end_session()),
         )
 
-    def _cancel_idle_timer(self):
+    def _cancel_idle_timer(self) -> None:
         if self._idle_timer:
             self._idle_timer.cancel()
             self._idle_timer = None
 
-    def _notify_observers(self):
+    def _notify_observers(self) -> None:
         pass
 
 
@@ -125,11 +125,12 @@ def get_session_manager(config: "Config | None" = None) -> SessionManager:
     if _session_manager is None:
         if config is None:
             from ..config import Config
+
             config = Config.load()
         _session_manager = SessionManager(config)
     return _session_manager
 
 
-def reset_session_manager():
+def reset_session_manager() -> None:
     global _session_manager
     _session_manager = None

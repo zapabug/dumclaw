@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from .base import BaseSkill, SkillResult, SkillScope
 from .cron_scheduler import get_scheduler
 
@@ -19,7 +21,7 @@ class CronListSkill(BaseSkill):
     def scope(self) -> SkillScope:
         return SkillScope(modes={"dum", "agent", "pro"}, category="cron")
 
-    async def execute(self, **kwargs) -> SkillResult:
+    async def execute(self, **kwargs: Any) -> SkillResult:
         try:
             scheduler = get_scheduler()
             jobs = scheduler.list_jobs()
@@ -53,7 +55,7 @@ class CronAddSkill(BaseSkill):
     def scope(self) -> SkillScope:
         return SkillScope(modes={"dum", "agent", "pro"}, category="cron")
 
-    async def execute(self, name: str, schedule: str, skill: str, **kwargs) -> SkillResult:
+    async def execute(self, name: str, schedule: str, skill: str, **kwargs: Any) -> SkillResult:  # type: ignore[override]
         if not name or not schedule or not skill:
             return SkillResult(success=False, message="name, schedule, and skill are required")
 
@@ -84,7 +86,7 @@ class CronEnableSkill(BaseSkill):
     def scope(self) -> SkillScope:
         return SkillScope(modes={"dum", "agent", "pro"}, category="cron")
 
-    async def execute(self, job_id: str, **kwargs) -> SkillResult:
+    async def execute(self, job_id: str, **kwargs: Any) -> SkillResult:  # type: ignore[override]
         if not job_id:
             return SkillResult(success=False, message="job_id is required")
 
@@ -110,7 +112,7 @@ class CronDisableSkill(BaseSkill):
     def scope(self) -> SkillScope:
         return SkillScope(modes={"dum", "agent", "pro"}, category="cron")
 
-    async def execute(self, job_id: str, **kwargs) -> SkillResult:
+    async def execute(self, job_id: str, **kwargs: Any) -> SkillResult:  # type: ignore[override]
         if not job_id:
             return SkillResult(success=False, message="job_id is required")
 
@@ -136,7 +138,7 @@ class CronDeleteSkill(BaseSkill):
     def scope(self) -> SkillScope:
         return SkillScope(modes={"dum", "agent", "pro"}, category="cron")
 
-    async def execute(self, job_id: str, **kwargs) -> SkillResult:
+    async def execute(self, job_id: str, **kwargs: Any) -> SkillResult:  # type: ignore[override]
         if not job_id:
             return SkillResult(success=False, message="job_id is required")
 
