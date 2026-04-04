@@ -31,7 +31,6 @@ from nostr_sdk import (
     PublicKey,
 )
 
-BUNKER_PK = "0945ec668afaa9ef39fec9856435a40c473c9b4f3ae5c80a51a1e934457a101c"
 RELAYS = ["wss://theforest.nostr1.com", "wss://relay.primal.net", "wss://nostr.oxtr.dev"]
 
 
@@ -39,15 +38,18 @@ async def test_connection():
     """Test connection to bunker."""
     with open("/home/lfg/.dumclaw/client_keys.json") as f:
         k = json.load(f)
-    client_sk = Keys.parse(k["client_secret"])
+    # Use client_nsec (hex) for signing, not client_secret (base64 pairing secret)
+    client_sk = Keys.parse(k["client_nsec"])
     client_pk_hex = client_sk.public_key().to_hex()
 
     from dumclaw.config import Config
 
-    bunker_secret = Config.load().get("signing.bunker_secret")
+    config = Config.load()
+    bunker_pk = config.get("signing.bunker_pubkey")
+    bunker_secret = config.get("signing.bunker_secret")
 
     print(f"Client: {client_pk_hex[:16]}...")
-    print(f"Bunker: {BUNKER_PK[:16]}...")
+    print(f"Bunker: {bunker_pk[:16]}...")
 
     for relay in RELAYS:
         try:
@@ -71,13 +73,13 @@ async def test_connection():
                 req = {"id": f"test_{int(time.time())}", "method": "connect", "params": params}
                 enc = nip44_encrypt(
                     client_sk.secret_key(),
-                    PublicKey.parse(BUNKER_PK),
+                    PublicKey.parse(bunker_pk),
                     json.dumps(req),
                     Nip44Version.V2,
                 )
                 ev = (
                     EventBuilder(Kind(24133), enc)
-                    .tags([Tag.parse(["p", BUNKER_PK])])
+                    .tags([Tag.parse(["p", bunker_pk])])
                     .build(client_sk.public_key())
                     .sign_with_keys(client_sk)
                 )
@@ -88,10 +90,10 @@ async def test_connection():
                         msg = await asyncio.wait_for(ws.recv(), timeout=1)
                         if msg.startswith('["EVENT"'):
                             d = json.loads(msg)
-                            if d[2]["pubkey"] == BUNKER_PK:
+                            if d[2]["pubkey"] == bunker_pk:
                                 dec = nip44_decrypt(
                                     client_sk.secret_key(),
-                                    PublicKey.parse(BUNKER_PK),
+                                    PublicKey.parse(bunker_pk),
                                     d[2]["content"],
                                 )
                                 print(f"{relay}: {dec}")
@@ -109,8 +111,15 @@ async def test_set_admin():
     """Test Amber-approved admin setting."""
     with open("/home/lfg/.dumclaw/client_keys.json") as f:
         k = json.load(f)
-    client_sk = Keys.parse(k["client_secret"])
+    # Use client_nsec (hex) for signing, not client_secret (base64 pairing secret)
+    client_sk = Keys.parse(k["client_nsec"])
     client_pk_hex = client_sk.public_key().to_hex()
+
+    from dumclaw.config import Config
+
+    config = Config.load()
+    bunker_pk = config.get("signing.bunker_pubkey")
+    bunker_secret = config.get("signing.bunker_secret")
 
     admin_npub = "npub1a5ve7g6q34lepmrns7c6jcrat93w4cd6lzayy89cvjsfzzwnyc4s6a66d8"
 
@@ -141,13 +150,13 @@ async def test_set_admin():
                 req = {"id": "sa", "method": "sign_event", "params": [json.dumps(event_data)]}
                 enc = nip44_encrypt(
                     client_sk.secret_key(),
-                    PublicKey.parse(BUNKER_PK),
+                    PublicKey.parse(bunker_pk),
                     json.dumps(req),
                     Nip44Version.V2,
                 )
                 ev = (
                     EventBuilder(Kind(24133), enc)
-                    .tags([Tag.parse(["p", BUNKER_PK])])
+                    .tags([Tag.parse(["p", bunker_pk])])
                     .build(client_sk.public_key())
                     .sign_with_keys(client_sk)
                 )
@@ -162,10 +171,10 @@ async def test_set_admin():
                         msg = await asyncio.wait_for(ws.recv(), timeout=1)
                         if msg.startswith('["EVENT"'):
                             d = json.loads(msg)
-                            if d[2]["pubkey"] == BUNKER_PK:
+                            if d[2]["pubkey"] == bunker_pk:
                                 dec = nip44_decrypt(
                                     client_sk.secret_key(),
-                                    PublicKey.parse(BUNKER_PK),
+                                    PublicKey.parse(bunker_pk),
                                     d[2]["content"],
                                 )
                                 resp = json.loads(dec)
@@ -201,7 +210,7 @@ async def test_get_public_key():
     """Test getting public key from bunker."""
     with open("/home/lfg/.dumclaw/client_keys.json") as f:
         k = json.load(f)
-    client_sk = Keys.parse(k["client_secret"])
+    client_sk = Keys.parse(k["client_nsec"])
     client_pk_hex = client_sk.public_key().to_hex()
 
     for relay in RELAYS:
@@ -225,13 +234,13 @@ async def test_get_public_key():
                 req = {"id": "gpk", "method": "get_public_key", "params": []}
                 enc = nip44_encrypt(
                     client_sk.secret_key(),
-                    PublicKey.parse(BUNKER_PK),
+                    PublicKey.parse(bunker_pk),
                     json.dumps(req),
                     Nip44Version.V2,
                 )
                 ev = (
                     EventBuilder(Kind(24133), enc)
-                    .tags([Tag.parse(["p", BUNKER_PK])])
+                    .tags([Tag.parse(["p", bunker_pk])])
                     .build(client_sk.public_key())
                     .sign_with_keys(client_sk)
                 )
@@ -242,10 +251,10 @@ async def test_get_public_key():
                         msg = await asyncio.wait_for(ws.recv(), timeout=1)
                         if msg.startswith('["EVENT"'):
                             d = json.loads(msg)
-                            if d[2]["pubkey"] == BUNKER_PK:
+                            if d[2]["pubkey"] == bunker_pk:
                                 dec = nip44_decrypt(
                                     client_sk.secret_key(),
-                                    PublicKey.parse(BUNKER_PK),
+                                    PublicKey.parse(bunker_pk),
                                     d[2]["content"],
                                 )
                                 result = json.loads(dec)

@@ -27,19 +27,14 @@ class SkillRetriever:
 
     SKILL_DEFINITIONS = [
         {
-            "name": "dm",
-            "description": "send encrypted message",
+            "name": "send_dm",
+            "description": "send encrypted DM to Nostr contact",
             "keywords": ["dm", "send", "message", "to", "contact"],
         },
         {
-            "name": "post",
-            "description": "post public note",
-            "keywords": ["post", "note", "public", "publish"],
-        },
-        {
-            "name": "reply",
-            "description": "reply to incoming dm",
-            "keywords": ["reply", "respond", "back", "answer"],
+            "name": "post_note",
+            "description": "post public note to Nostr",
+            "keywords": ["post", "note", "public", "publish", "tweet"],
         },
     ]
 
@@ -116,6 +111,8 @@ class SkillRetriever:
 
     def get_system_hint(self, message: str) -> str:
         """Generate minimal system hint for model."""
+        from .persona import get_persona
+
         skills = self.get_skills(message)
 
         if len(skills) > 1 and all("description" in s for s in skills):
@@ -123,9 +120,29 @@ class SkillRetriever:
         else:
             skill_list = ", ".join([f'"{s["name"]}"' for s in skills])
 
-        return f"""Available actions: {skill_list}
+        config = self._load_config()
+        persona_name = config.get("agent.persona", "default")
+        base_prompt = get_persona(persona_name)
 
-Respond with JSON only if taking action. Otherwise respond normally as Gerald."""
+        signing_mode = config.get("signing.mode")
+        admin_npub = config.get("security.admin_npub")
+
+        if signing_mode == "nip46" and not admin_npub:
+            setup_prompt = (
+                " IMPORTANT: Please ask the user for their npub to set as admin. "
+                "Example: 'Please provide your npub to complete setup.'"
+            )
+        else:
+            setup_prompt = ""
+
+        if not skill_list:
+            return base_prompt + setup_prompt
+
+        return f"""{base_prompt}{setup_prompt}
+
+Available tools: {skill_list}
+
+If user asks to send a DM or post a note, use the tool. Otherwise, just respond normally."""
 
     def _semantic_retrieve(self, message: str) -> list[dict]:
         """Semantic retrieval using embeddings."""

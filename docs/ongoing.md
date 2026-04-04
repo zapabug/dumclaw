@@ -1,5 +1,23 @@
 # Ongoing
 
+## BUG: JSON Output Not Parsed
+
+**Issue:** Dumclaw outputs raw JSON instead of clean text:
+```
+{ "content": "Hello! To set the admin npub...", "type": "response" }
+```
+
+**Expected:** Just the content: `Hello! To set the admin npub...`
+
+**Root Cause:** Unknown - needs investigation:
+- Is Dum mode (`chat_dum`) being used?
+- Is frontend Vue parsing JSON?
+- Is backend returning raw LLM output?
+
+**Status:** Need to test after restart/build
+
+---
+
 ## Implemented (Needs User Testing)
 
 ### Memory System

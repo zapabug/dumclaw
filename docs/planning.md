@@ -41,6 +41,73 @@ Current focus:
 
 ## 🔮 Future Implementations
 
+### ⭐ Multi-User Support (IMPORTANT)
+
+**Why:** Multiple family members (e.g., dad and son) on same computer, each with own:
+- Nostr identity (bunker)
+- Memories (encrypted, locked to nsec)
+- Admin npub
+- Persona
+
+**Memory Model: Raw + Session Embeddings**
+
+```
+RAW DATA (Permanent):
+- ~/.dumclaw/memories/raw/
+- User input + LLM output
+- NEVER deleted, NEVER modified
+- RAW = THE TRUTH
+
+TEMP SESSION FILES:
+- ~/.dumclaw/memories/temp/
+- Unencrypted during session
+- Cleared after embedding
+
+EMBEDDING (Session-scoped):
+- Embedder runs on temp files only
+- Embedder NEVER has keys
+- Embedder NEVER touches permanent raw
+- Cleared after session
+
+ADVANCED (Bigger model):
+- Can process raw data when unlocked
+- Creates better embeddings
+- Raw stays unchanged
+```
+
+**Architecture:**
+```
+~/.dumclaw/
+├── profiles/
+│   ├── dad/
+│   │   ├── keys.json           # bunker_pubkey + client_nsec
+│   │   ├── memories.db         # Encrypted with this user's nsec
+│   │   └── config.toml         # admin_npub, persona
+│   └── son/
+│       ├── keys.json
+│       ├── memories.db
+│       └── config.toml
+├── personas/                    # Shared personas
+└── current_profile               # Pointer to active profile
+```
+
+**Detection Logic:**
+1. On startup, check bunker_pubkey against saved profiles
+2. Match found → Auto-load that profile
+3. No match → Wizard prompts "New user detected. Create profile?"
+4. Profile named automatically (from bunker) or user-chosen
+
+**Key Features:**
+- Per admin_npub (each user has own admin)
+- Memory encrypted (keys unlock raw, embeddings always readable)
+- Auto-detect user by bunker
+- CLI: `dumclaw switch <profile>`
+- Keys inherited by family (grandkids can access memories with passed keys)
+- **Clawhub integration:** Cloud can install skills, memories stay locked
+- **Multisig option:** 2-of-3 or 3-of-5 Shamir's Secret Sharing for memory unlock
+
+---
+
 ### CVMI Integration (Phase 4)
 
 - [ ] `network/cvmi_client.py` - CVMI CLI subprocess client

@@ -153,19 +153,31 @@ tools = get_tools_functions()  # Returns list of Python functions
 response = chat(model='qwen3', messages=messages, tools=tools)
 ```
 
-### Available Skills
+### Agent Tools (LLM sees)
 
-| Skill | Description | Admin Only |
-|-------|-------------|------------|
-| `send_dm` | Send encrypted DM to Nostr user | No |
-| `reply_dm` | Reply to a received DM | No |
-| `post_note` | Post a public note to Nostr | No |
-| `set_admin_npub` | Set admin npub (first time setup) | No |
-| `memory_search` | Search memories for context | Yes |
-| `memory_store` | Store information in long-term memory | Yes |
-| `add_allowed_npub` | Add npub to allowed list | Yes |
-| `remove_allowed_npub` | Remove npub from allowed list | Yes |
-| `list_allowed_npubs` | List all allowed npubs | Yes |
+| Tool | Description | Notes |
+|------|-------------|-------|
+| `send_dm` | Send encrypted DM to Nostr user | User explicitly asks |
+| `post_note` | Post a public note to Nostr | User explicitly asks |
+
+### Admin Tools (Hidden from LLM)
+
+These tools are handled by the system or admin-only, not exposed to the agent:
+
+| Tool | Description | Access |
+|------|-------------|--------|
+| `set_admin_npub` | Set admin npub | First time setup, triggers Amber approval |
+| `add_allowed_npub` | Add npub to allowed list | Admin only |
+| `remove_allowed_npub` | Remove npub from allowed list | Admin only |
+| `list_allowed_npubs` | List all allowed npubs | Admin only |
+
+### System Behaviors (Not Skills)
+
+| Behavior | Description |
+|----------|-------------|
+| `memory_store` | Auto-save conversation after 5 mins idle |
+| `memory_search` | Retrieve context for current conversation |
+| `reply_dm` | Web UI handles in DM context |
 
 ### Skill Parameters
 

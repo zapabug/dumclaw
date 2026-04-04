@@ -6,6 +6,7 @@ Modern interactive CLI setup
 import json
 import re
 import sys
+from pathlib import Path
 
 try:
     from InquirerPy import inquirer
@@ -169,12 +170,12 @@ def run_wizard(name: str | None = None, force: bool = False, defaults: bool = Fa
         print("Choose how your assistant responds.\n")
 
         personas = [
-            "Professional - Helpful, clear, efficient",
-            "Friendly - Warm, conversational, approachable",
-            "Grumpy - Blunt, no-nonsense, witty",
+            "Reluctant - Sarcastic, never apologizes, does the task anyway",
+            "Professional - Proactive, confirms details, efficient",
+            "Friendly - Warm, conversational, normal",
         ]
         persona_idx = select_option("Choose a persona:", personas, default=0)
-        persona_map = {0: "professional", 1: "friendly", 2: "grumpy"}
+        persona_map = {0: "reluctant", 1: "professional", 2: "friendly"}
         persona = persona_map[persona_idx]
 
     # Step 3: SETUP
@@ -270,21 +271,43 @@ def run_wizard(name: str | None = None, force: bool = False, defaults: bool = Fa
                 try:
                     import asyncio
 
+                    # Save original client secret BEFORE wait_for_connection overwrites it
+                    original_secret = setup.state.secret
+                    original_client_nsec = setup.keys.secret_key().to_hex()
+                    original_client_npub = setup.keys.public_key().to_hex()
+
                     actual_bunker_pubkey = asyncio.run(setup.wait_for_connection(timeout=60))
                     if actual_bunker_pubkey:
                         print(f"\n{GREEN}Bunker connected!{RESET}")
                         print("Connection established - you are responsible for this app")
 
                         config.set("signing.bunker_pubkey", actual_bunker_pubkey)
-                        config.set("signing.client_nsec", setup.keys.secret_key().to_hex())
+                        config.set("signing.client_nsec", original_client_nsec)
+                        config.set("signing.client_secret", original_secret)  # Original from QR
                         if isinstance(setup.state.relays, list):
                             config.set("signing.relays", json.dumps(setup.state.relays))
                         else:
                             config.set("signing.relays", setup.state.relays)
-                        if setup.state.secret:
+                        # Save bunker's response secret if different
+                        if setup.state.secret and setup.state.secret != original_secret:
                             config.set("signing.bunker_secret", setup.state.secret)
                             print("Bunker secret saved")
                         config.save()
+
+                        # Also save to client_keys.json for ding_test compatibility
+                        keys_file = Path.home() / ".dumclaw" / "client_keys.json"
+                        keys_file.parent.mkdir(parents=True, exist_ok=True)
+                        keys_file.write_text(
+                            json.dumps(
+                                {
+                                    "client_nsec": original_client_nsec,
+                                    "client_npub": original_client_npub,
+                                    "client_secret": original_secret,
+                                }
+                            )
+                        )
+                        print("Keys saved to client_keys.json")
+
                         print("Configuration saved!")
                         print(
                             "Use 'set admin <npub>' to set your npub (will request Amber approval)"

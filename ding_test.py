@@ -20,7 +20,14 @@ from nostr_sdk import (
     PublicKey,
 )
 
-BUNKER_PK = "0945ec668afaa9ef39fec9856435a40c473c9b4f3ae5c80a51a1e934457a101c"
+
+def get_bunker_pk():
+    from dumclaw.config import Config
+
+    return Config.load().get("signing.bunker_pubkey")
+
+
+BUNKER_PK = get_bunker_pk() or "0945ec668afaa9ef39fec9856435a40c473c9b4f3ae5c80a51a1e934457a101c"
 RELAYS = ["wss://relay.primal.net", "wss://theforest.nostr1.com", "wss://nostr.oxtr.dev"]
 
 ADMIN_NPUB = "npub1a5ve7g6q34lepmrns7c6jcrat93w4cd6lzayy89cvjsfzzwnyc4s6a66d8"
@@ -28,13 +35,17 @@ ADMIN_NPUB = "npub1a5ve7g6q34lepmrns7c6jcrat93w4cd6lzayy89cvjsfzzwnyc4s6a66d8"
 
 def get_client_keys():
     with open("/home/lfg/.dumclaw/client_keys.json") as f:
-        return json.load(f)
+        data = json.load(f)
+        # Use client_nsec (hex) for signing, not client_secret (base64 pairing secret)
+        if "client_nsec" in data:
+            data["client_secret"] = data["client_nsec"]
+        return data
 
 
 def get_bunker_secret():
     from dumclaw.config import Config
 
-    return Config.load().get("signing.bunker_secret")
+    return Config.load().get("signing.client_secret") or Config.load().get("signing.bunker_secret")
 
 
 async def test_amber_flow():

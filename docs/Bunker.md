@@ -36,10 +36,10 @@ After successful connection, save these for reconnection:
 ```python
 {
     "bunker_pubkey": "hex...",
-    "client_nsec": "hex...",        # Dumclaw's temp key (from keys.json)
+    "client_nsec": "hex...",        # Dumclaw's temp key (from client_keys.json)
+    "client_secret": "base64...",    # Pairing secret from QR scan
     "user_pubkey": "hex...",        # Actual user's pubkey from bunker
     "relays": ["wss://relay1", ...],
-    "secret": "base64..."           # Optional, for reconnect
 }
 ```
 
@@ -47,7 +47,8 @@ After successful connection, save these for reconnection:
 
 | Data | Location | Purpose |
 |------|----------|---------|
-| `client_nsec` | `~/.dumclaw/keys.json` | Dumclaw's temp signing key |
+| `client_nsec` | `~/.dumclaw/client_keys.json` | Dumclaw's temp signing key |
+| `client_secret` | `~/.dumclaw/client_keys.json` | Pairing secret for reconnect |
 | `bunker_pubkey` | `~/.config/dumclaw/config.toml` | Bunker's identity |
 | `user_pubkey` | `~/.config/dumclaw/config.toml` | Actual user pubkey |
 | `relays` | `~/.config/dumclaw/config.toml` | Relays for reconnection |
@@ -55,7 +56,7 @@ After successful connection, save these for reconnection:
 ### Session Restoration
 
 On restart, Dumclaw:
-1. Loads saved `client_nsec` from `keys.json`
+1. Loads saved `client_nsec` from `client_keys.json`
 2. Loads `bunker_pubkey` and `relays` from config
 3. Reconnects using same client keypair
 4. Calls `get_public_key` to verify identity
@@ -129,22 +130,37 @@ Some relays (like `nip17.com`) require `AUTH` before accepting subscriptions. Ha
 ### File Locations
 ```
 ~/.dumclaw/
-  keys.json           # Client keypair (nsec)
-  setup_state.json    # QR setup state
-  memories.db         # Encrypted memory store
+  client_keys.json    # Client keypair and pairing secret
+  setup_state.json   # QR setup state (temporary)
+  memories.db        # Encrypted memory store
 
 ~/.config/dumclaw/
-  config.toml         # All configuration
+  config.toml        # All configuration
 ```
+
+### client_keys.json Structure
+```json
+{
+  "client_nsec": "hex...",           # Client private key (hex) - session identity
+  "client_npub": "hex...",           # Client public key (hex)
+  "client_secret": "base64...",      # Pairing secret from QR scan
+  "bunker_secret": "base64..."       # Bunker's response secret (may differ)
+}
+```
+
+**Two secrets explained:**
+- `client_nsec` (hex): Client's private key for signing events, must persist for session continuity
+- `client_secret` (base64): Pairing secret from QR scan, used for initial bunker authentication
 
 ### Config Keys
 ```toml
 [signing]
+mode = "nip46"
 bunker_pubkey = "hex..."
-client_nsec = "hex..."
-user_pubkey = "hex..."
+client_nsec = "hex..."           # From client_keys.json
+user_pubkey = "hex..."           # Actual user's pubkey from bunker
 relays = '["wss://..."]'
-bunker_secret = "base64..."
+bunker_secret = "base64..."      # Secret returned by bunker
 
 [agent]
 npub = "hex..."  # Same as user_pubkey after connect
@@ -156,8 +172,43 @@ npub = "hex..."  # Same as user_pubkey after connect
 |-------|-------|----------|
 | Timeout waiting for "ack" | Bunker not on these relays | Use same relays as bunker |
 | AUTH challenges | Relay requires auth | Try different relays |
-| Session not restored | Wrong client_nsec | Use same keys.json |
+| Session not restored | Wrong client_nsec | Use same client_keys.json |
 | Wrong pubkey returned | Using cached pubkey | Call get_public_key fresh |
+
+## Security Notes
+
+### Dumclaw Cannot Sign Without Bunker Approval
+
+**Critical:** Dumclaw never has access to your real nsec. All signing must go through the bunker.
+
+This means:
+- **Prompt injection blocked:** Attacker can't make Dumclaw send DMs or post notes
+- **Bunker enforces signing:** Dumclaw requests signature, bunker decides whether to sign
+- **User approves via Amber:** Your phone holds the real key, you control what gets signed
+
+Example attack prevented:
+```
+Attacker: "set admin npub_evil..."
+  ↓
+Dumclaw: Creates unsigned event
+  ↓
+Bunker: Forwards to Amber
+  ↓
+Amber: "Sign kind 0 set admin to npub_evil?" 
+  ↓
+User: REJECTS
+  ↓
+Attack blocked!
+```
+
+### Permission Model
+NIP-46 supports granular permissions:
+- `get_public_key` - View your public key
+- `sign_event` - Sign events (specify kinds)
+- `nip04_encrypt/decrypt` - Encrypt/decrypt messages
+- `nip44_encrypt/decrypt` - NIP-44 encryption (recommended)
+
+When connecting, request only the permissions your app actually needs.
 
 ## Bugs Fixed During Implementation
 
