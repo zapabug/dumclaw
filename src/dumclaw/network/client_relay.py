@@ -12,6 +12,7 @@ import asyncio
 import json
 import time
 from collections.abc import Callable
+from typing import Any, cast
 
 from ..config import Config
 
@@ -25,14 +26,14 @@ DEFAULT_RELAYS = [
 class ClientRelay:
     """Manages WebSocket connections to relays for receiving events."""
 
-    def __init__(self, relays: list[str] | None = None):
+    def __init__(self, relays: list[str] | None = None) -> None:
         self.relays = relays or DEFAULT_RELAYS.copy()
         self._running = False
-        self._tasks: list[asyncio.Task] = []
-        self._handlers: list[Callable] = []
-        self._relay_status: dict[str, dict] = {}
+        self._tasks: list[asyncio.Task[None]] = []
+        self._handlers: list[Callable[..., Any]] = []
+        self._relay_status: dict[str, dict[str, Any]] = {}
 
-    def add_handler(self, handler: Callable):
+    def add_handler(self, handler: Callable[..., Any]) -> None:
         """Add an event handler (callback for received DMs)."""
         self._handlers.append(handler)
 
@@ -53,7 +54,7 @@ class ClientRelay:
                 if npub.startswith("npub1"):
                     from nostr_sdk import PublicKey
 
-                    npub_hex = PublicKey.from_bech32(npub).to_hex()
+                    npub_hex = PublicKey.parse(npub).to_hex()
                 else:
                     npub_hex = npub
 
@@ -69,7 +70,7 @@ class ClientRelay:
         """Get Dumclaw's pubkey in hex format."""
         config = Config.load()
 
-        npub = config.get("agent.npub") or config.get("signing.user_pubkey")
+        npub = cast(str, config.get("agent.npub")) or cast(str, config.get("signing.user_pubkey"))
         if not npub:
             return None
 
@@ -77,7 +78,7 @@ class ClientRelay:
             try:
                 from nostr_sdk import PublicKey
 
-                return PublicKey.from_bech32(npub).to_hex()
+                return str(PublicKey.parse(npub).to_hex())
             except Exception:
                 return None
         return npub
@@ -94,10 +95,11 @@ class ClientRelay:
             if not nsec:
                 return None
 
-            from nostr_sdk import SecretKey, nip44_decrypt
+            from nostr_sdk import SecretKey, nip44_decrypt, PublicKey
 
             sk = SecretKey.from_hex(nsec)
-            return nip44_decrypt(sk, sender_hex, encrypted_content)
+            sender_pk = PublicKey.parse(sender_hex)
+            return nip44_decrypt(sk, sender_pk, encrypted_content)
         except Exception as e:
             print(f"[ClientRelay] Decrypt error: {e}")
             return None
@@ -202,7 +204,7 @@ class ClientRelay:
         self._tasks.clear()
         print("[ClientRelay] Stopped")
 
-    def get_status(self) -> dict:
+    def get_status(self) -> dict[str, dict[str, Any]]:
         """Get connection status per relay."""
         result = {}
         for relay in self.relays:
@@ -216,7 +218,7 @@ _client_relay: ClientRelay | None = None
 
 async def start_client_relay(
     relays: list[str] | None = None,
-    handler: Callable | None = None,
+    handler: Callable[..., Any] | None = None,
 ) -> ClientRelay:
     """Start the global client relay."""
     global _client_relay

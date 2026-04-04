@@ -5,7 +5,7 @@ Main agent that coordinates LLM, memory, and skills.
 Uses brain/ module for intent routing and tool selection.
 """
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from ..brain import DUMRouter
 from ..skills import (
@@ -53,7 +53,7 @@ class DumclawAgent:
         skill_names = [s.name for s in get_all_skills()]
         self.router = DUMRouter(available_tools=skill_names)
 
-    def _ensure_skills_initialized(self):
+    def _ensure_skills_initialized(self) -> None:
         """Initialize skills if not already done."""
         if not self._skills_initialized:
             initialize_skills()
@@ -119,11 +119,11 @@ class DumclawAgent:
             {"role": "system", "content": system_hint},
             {"role": "user", "content": message},
         ]
-        response = await self.llm_client.chat(
-            model=self.config.get("llm.model", "granite4:1b"),
+        response = self.llm_client.chat(
+            model=str(self.config.get("llm.model", "granite4:1b")),
             messages=messages,
         )
-        return response.message.content if hasattr(response, "message") else str(response)
+        return str(response.get("message", {}).get("content", "")) if response else ""
 
     async def _chat_minimal(
         self, message: str, max_tool_calls: int, npub: str | None = None
@@ -137,7 +137,7 @@ class DumclawAgent:
 
         system_hint = self.skill_retriever.get_system_hint(message)
 
-        messages = [
+        messages: list[dict[str, Any]] = [
             {"role": "system", "content": system_hint},
             {"role": "user", "content": message},
         ]
@@ -147,26 +147,24 @@ class DumclawAgent:
         tool_calls = 0
 
         while tool_calls < max_tool_calls:
-            response = await self.llm_client.chat(
-                model=self.config.get("llm.model", "granite4:1b"),
+            response: dict[str, Any] = self.llm_client.chat(
+                model=str(self.config.get("llm.model", "granite4:1b")),
                 messages=messages,
                 tools=tools if tools else None,
             )
 
-            response_content = (
-                response.message.content if hasattr(response, "message") else str(response)
-            )
-
-            tool_calls_attr = getattr(response.message, "tool_calls", []) or []
+            msg: dict[str, Any] = response.get("message", {}) or {}
+            response_content = str(msg.get("content", ""))
+            tool_calls_attr: list[dict[str, Any]] = msg.get("tool_calls", []) or []
             if not tool_calls_attr:
                 return response_content
 
             tool_calls += 1
 
             for tool_call in tool_calls_attr:
-                function = tool_call.function
-                name = function.name
-                args = function.arguments
+                function = tool_call.get("function", {})
+                name = function.get("name", "")
+                args = function.get("arguments", {})
 
                 if isinstance(args, str):
                     import json
@@ -178,10 +176,10 @@ class DumclawAgent:
                 messages.append(
                     {
                         "role": "assistant",
-                        "content": None,
+                        "content": "",
                         "tool_calls": [
                             {
-                                "id": tool_call.id,
+                                "id": str(tool_call.get("id", "")),
                                 "type": "function",
                                 "function": {
                                     "name": name,
@@ -197,25 +195,21 @@ class DumclawAgent:
                 messages.append(
                     {
                         "role": "tool",
-                        "tool_name": name,
+                        "tool_call_id": str(tool_call.get("id", "")),
                         "content": result.message,
                     }
                 )
 
-        final_response = await self.llm_client.chat(
-            model=self.config.get("llm.model", "granite4:1b"),
+        final_response = self.llm_client.chat(
+            model=str(self.config.get("llm.model", "granite4:1b")),
             messages=messages,
         )
 
-        return (
-            final_response.message.content
-            if hasattr(final_response, "message")
-            else str(final_response)
-        )
+        return str(final_response.get("message", {}).get("content", ""))
 
     async def _chat_full(self, message: str, max_tool_calls: int, npub: str | None = None) -> str:
         """Full skill presentation (all skills with descriptions)."""
-        messages = [
+        messages: list[dict[str, Any]] = [
             {"role": "system", "content": self._get_system_prompt()},
             {"role": "user", "content": message},
         ]
@@ -224,26 +218,24 @@ class DumclawAgent:
         tool_calls = 0
 
         while tool_calls < max_tool_calls:
-            response = await self.llm_client.chat(
-                model=self.config.get("llm.model", "granite4:1b"),
+            response = self.llm_client.chat(
+                model=str(self.config.get("llm.model", "granite4:1b")),
                 messages=messages,
                 tools=tools if tools else None,
             )
 
-            response_content = (
-                response.message.content if hasattr(response, "message") else str(response)
-            )
-
-            tool_calls_attr = getattr(response.message, "tool_calls", []) or []
+            msg = cast(dict[str, Any], response.get("message", {})) or {}
+            response_content = str(msg.get("content", ""))
+            tool_calls_attr = cast(list[dict[str, Any]], msg.get("tool_calls", [])) or []
             if not tool_calls_attr:
                 return response_content
 
             tool_calls += 1
 
             for tool_call in tool_calls_attr:
-                function = tool_call.function
-                name = function.name
-                args = function.arguments
+                function = tool_call.get("function", {})
+                name = str(function.get("name", ""))
+                args = function.get("arguments", {})
 
                 if isinstance(args, str):
                     import json
@@ -255,10 +247,10 @@ class DumclawAgent:
                 messages.append(
                     {
                         "role": "assistant",
-                        "content": None,
+                        "content": "",
                         "tool_calls": [
                             {
-                                "id": tool_call.id,
+                                "id": str(tool_call.get("id", "")),
                                 "type": "function",
                                 "function": {
                                     "name": name,
@@ -274,21 +266,17 @@ class DumclawAgent:
                 messages.append(
                     {
                         "role": "tool",
-                        "tool_name": name,
+                        "tool_call_id": str(tool_call.get("id", "")),
                         "content": result.message,
                     }
                 )
 
-        final_response = await self.llm_client.chat(
-            model=self.config.get("llm.model", "granite4:1b"),
+        final_response = self.llm_client.chat(
+            model=str(self.config.get("llm.model", "granite4:1b")),
             messages=messages,
         )
 
-        return (
-            final_response.message.content
-            if hasattr(final_response, "message")
-            else str(final_response)
-        )
+        return str(final_response.get("message", {}).get("content", ""))
 
     async def chat_dum(self, message: str, npub: str | None = None) -> str:
         """Dum mode: Minimal context, Gerald's voice.
@@ -309,12 +297,12 @@ class DumclawAgent:
             {"role": "user", "content": message},
         ]
 
-        response = await self.llm_client.chat(
-            model=self.config.get("llm.model_dum", "granite4:350m"),
+        response = self.llm_client.chat(
+            model=str(self.config.get("llm.model_dum", "granite4:350m")),
             messages=messages,
         )
 
-        action_data = self.parser.parse(response.content)
+        action_data = self.parser.parse(str(response.get("content", "")))
 
         if action_data:
             valid, error = self.parser.validate(action_data)
@@ -324,7 +312,7 @@ class DumclawAgent:
                 return await self._gerald_response(result, action)
             return error or "Invalid request"
 
-        return response.content
+        return str(response.get("content", ""))
 
     async def _gerald_response(self, result: "SkillResult", action: str) -> str:
         """Gerald speaks (final response)."""
@@ -342,12 +330,12 @@ Respond briefly in your voice."""
             {"role": "user", "content": "Acknowledge the result."},
         ]
 
-        response = await self.llm_client.chat(
-            model=self.config.get("llm.model_dum", "granite4:350m"),
+        response = self.llm_client.chat(
+            model=str(self.config.get("llm.model_dum", "granite4:350m")),
             messages=messages,
         )
 
-        return response.content if hasattr(response, "message") else str(response)
+        return str(response.get("content", ""))
 
     def _get_system_prompt(self) -> str:
         """Get system prompt for the agent."""

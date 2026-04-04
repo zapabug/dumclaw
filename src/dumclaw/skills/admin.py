@@ -37,7 +37,7 @@ class AddAllowedNpubSkill(BaseSkill):
     def get_required_params(self) -> list[str]:
         return ["npub"]
 
-    async def execute(self, npub: str = "") -> SkillResult:
+    async def execute(self, npub: str = "") -> SkillResult:  # type: ignore[override]
         if not npub:
             return SkillResult(
                 success=False,
@@ -54,6 +54,7 @@ class AddAllowedNpubSkill(BaseSkill):
 
         try:
             from nostr_sdk import PublicKey
+
             PublicKey.parse(npub)
         except Exception:
             return SkillResult(
@@ -109,10 +110,7 @@ class RemoveAllowedNpubSkill(BaseSkill):
 
     @property
     def description(self) -> str:
-        return (
-            "Remove an npub from the allowed list. "
-            "Only the admin can use this command."
-        )
+        return "Remove an npub from the allowed list. Only the admin can use this command."
 
     def get_parameters(self) -> dict[str, Any]:
         return {
@@ -125,7 +123,7 @@ class RemoveAllowedNpubSkill(BaseSkill):
     def get_required_params(self) -> list[str]:
         return ["npub"]
 
-    async def execute(self, npub: str = "") -> SkillResult:
+    async def execute(self, npub: str = "") -> SkillResult:  # type: ignore[override]
         if not npub:
             return SkillResult(
                 success=False,
@@ -175,15 +173,12 @@ class ListAllowedNpubsSkill(BaseSkill):
 
     @property
     def description(self) -> str:
-        return (
-            "List all npubs in the allowed list. "
-            "Only the admin can use this command."
-        )
+        return "List all npubs in the allowed list. Only the admin can use this command."
 
     def get_parameters(self) -> dict[str, Any]:
         return {}
 
-    async def execute(self) -> SkillResult:
+    async def execute(self) -> SkillResult:  # type: ignore[override]
         config = Config.load()
         admin_npub = config.get("security.admin_npub")
 
