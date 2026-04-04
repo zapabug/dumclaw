@@ -2,8 +2,11 @@
 Dumclaw v2 - TOML Configuration System
 """
 
+from __future__ import annotations
+
 import json
 import os
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -95,7 +98,7 @@ class Config:
     Loads and saves TOML config files.
     """
 
-    config_path: Path = field(default=None)
+    config_path: Path | None = field(default=None)
     data: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -143,7 +146,7 @@ class Config:
         # No config exists - prefer classic location
         return classic_path
 
-    def _expand_paths(self):
+    def _expand_paths(self) -> None:
         """Expand ~ and environment variables in paths."""
         paths = self.data.get("paths", {})
         for key, value in paths.items():
@@ -151,10 +154,10 @@ class Config:
                 paths[key] = str(Path(value).expanduser().resolve())
         self.data["paths"] = paths
 
-    def _merge_defaults(self):
+    def _merge_defaults(self) -> None:
         """Merge missing keys from DEFAULT_CONFIG into data."""
 
-        def _deep_merge(base: dict, defaults: dict) -> dict:
+        def _deep_merge(base: dict[str, Any], defaults: dict[str, Any]) -> dict[str, Any]:
             result = base.copy()
             for key, value in defaults.items():
                 if key not in result:
@@ -166,7 +169,7 @@ class Config:
         self.data = _deep_merge(self.data, DEFAULT_CONFIG)
         self._extract_bunker_pubkey()
 
-    def _extract_bunker_pubkey(self):
+    def _extract_bunker_pubkey(self) -> None:
         """Extract bunker_pubkey and secret from nip46_uri for nip46 signing mode."""
         if self.get("signing.mode") == "nip46":
             nip46_uri = self.get("signing.nip46_uri")
@@ -193,15 +196,27 @@ class Config:
                     if needs_save:
                         self.save()
 
-    def save(self, path: Path | None = None):
-        """Save configuration to file."""
+    def save(self, path: Path | None = None) -> None:
+        """Save configuration to file atomically (temp file + rename)."""
+        import os
+
         save_path = path or self.config_path
         if save_path:
             save_path.parent.mkdir(parents=True, exist_ok=True)
-            # Convert None to empty string for TOML serialization
             serializable_data = self._remove_none(self.data)
-            with open(save_path, "wb") as f:
-                tomli_w.dump(serializable_data, f)
+
+            temp_fd, temp_path_str = tempfile.mkstemp(suffix=".toml", dir=save_path.parent)
+            temp_path = Path(temp_path_str)
+
+            try:
+                with os.fdopen(temp_fd, "wb") as f:
+                    tomli_w.dump(serializable_data, f)
+
+                os.replace(temp_path, save_path)
+            except Exception:
+                if temp_path.exists():
+                    temp_path.unlink()
+                raise
 
     def _remove_none(self, obj: Any) -> Any:
         """Recursively remove None values from dict/list for TOML serialization."""
@@ -214,7 +229,7 @@ class Config:
     def get(self, key: str, default: Any = None) -> Any:
         """Get a config value using dot notation (e.g. 'llm.model')."""
         keys = key.split(".")
-        value = self.data
+        value: Any = self.data
         for k in keys:
             if isinstance(value, dict):
                 value = value.get(k)
@@ -222,7 +237,7 @@ class Config:
                 return default
         return value if value is not None else default
 
-    def set(self, key: str, value: Any):
+    def set(self, key: str, value: Any) -> None:
         """Set a config value using dot notation."""
         keys = key.split(".")
         data = self.data
@@ -232,7 +247,7 @@ class Config:
             data = data[k]
         data[keys[-1]] = value
 
-    def show(self):
+    def show(self) -> None:
         """Print configuration."""
         print(tomli_w.dumps(self.data))
 
@@ -244,13 +259,13 @@ class Config:
         """Get a configured path."""
         return Path(self.get(f"paths.{name}", f"~/.dumclaw/{name}"))
 
-    def ensure_directories(self):
+    def ensure_directories(self) -> None:
         """Create all configured directories."""
         for key in ["data_dir", "workspace_dir", "skills_dir"]:
             path = self.get_path(key.replace("_dir", ""))
             path.mkdir(parents=True, exist_ok=True)
 
-    def ensure_keys(self, force_regenerate: bool = False):
+    def ensure_keys(self, force_regenerate: bool = False) -> None:
         """
         Ensure Dumclaw client keys exist at startup.
 
@@ -303,11 +318,11 @@ def is_cli_mode(config: Config | None = None) -> bool:
     """Check if Dumclaw is running in CLI mode (Nostr features disabled)."""
     if config is None:
         config = Config.load()
-    return config.get("runtime.mode", "cli") == "cli"
+    return str(config.get("runtime.mode", "cli")) == "cli"
 
 
 def is_nostr_mode(config: Config | None = None) -> bool:
     """Check if Dumclaw is running in Nostr mode (full Nostr features)."""
     if config is None:
         config = Config.load()
-    return config.get("runtime.mode", "cli") == "nostr"
+    return str(config.get("runtime.mode", "cli")) == "nostr"

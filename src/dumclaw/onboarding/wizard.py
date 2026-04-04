@@ -25,7 +25,7 @@ CLEAR = "\033[2J"
 DEFAULT_RELAYS = ["wss://nip17.com", "wss://relay.primal.net"]
 
 
-def clear_screen():
+def clear_screen() -> None:
     print(CLEAR, end="")
 
 
@@ -59,7 +59,7 @@ def confirm(prompt: str, default: bool = False) -> bool:
         print(f"{YELLOW}Please answer y or n{RESET}")
 
 
-def select_option(prompt: str, options: list, default: int = 0) -> int:
+def select_option(prompt: str, options: list[str], default: int = 0) -> int:
     if HAS_INQUIRER:
         selected = inquirer.select(
             message=prompt,
@@ -89,7 +89,7 @@ def select_option(prompt: str, options: list, default: int = 0) -> int:
         print(f"{YELLOW}Invalid selection. Enter a number.{RESET}")
 
 
-def print_banner():
+def print_banner() -> None:
     print(f"""
 {GREEN}
 ██████╗ ██╗   ██╗███╗   ███╗ ██████╗██╗      █████╗ ██╗    ██╗
@@ -103,7 +103,20 @@ def print_banner():
 """)
 
 
-def print_step(step: int, total: int, title: str):
+def print_privacy_message() -> None:
+    """Print privacy-first message on first run."""
+    print(f"""
+{BOLD}Privacy First:{RESET}
+  Your keys. Your data. Your AI.
+
+  • All data stays on your device
+  • Keys are generated locally
+  • No cloud dependencies (unless you choose)
+  • Memories encrypted with your keys
+""")
+
+
+def print_step(step: int, total: int, title: str) -> None:
     print(f"\n{BOLD}[{step}/{total}] {title}{RESET}\n")
 
 
@@ -118,12 +131,12 @@ def parse_uri(uri: str) -> tuple[str | None, list[str]]:
     if match:
         npub = match.group(1)
     # bunker://<hex64>
-    elif re.match(r"bunker://([a-f0-9]{64})", uri):
-        match = re.match(r"bunker://([a-f0-9]{64})", uri)
+    match = re.match(r"bunker://([a-f0-9]{64})", uri)
+    if match:
         npub = match.group(1)
     # ?pubkey=<hex64>
-    elif re.search(r"[?&]pubkey=([a-f0-9]{64})", uri):
-        match = re.search(r"[?&]pubkey=([a-f0-9]{64})", uri)
+    match = re.search(r"[?&]pubkey=([a-f0-9]{64})", uri)
+    if match:
         npub = match.group(1)
 
     # Extract relays from URI - strip trailing slashes
@@ -139,12 +152,74 @@ def generate_uri_display(uri: str) -> str:
     return "\n".join(lines)
 
 
-def run_wizard(name: str | None = None, force: bool = False, defaults: bool = False):
+def check_ollama_health() -> tuple[bool, str]:
+    """Check if Ollama is running and accessible."""
+    from dumclaw.llm.ollama import OllamaClient
+
+    client = OllamaClient()
+    return client.health_check()
+
+
+def select_ollama_model() -> str | None:
+    """Prompt user to select an Ollama model."""
+    from dumclaw.llm.ollama import OllamaClient
+
+    print(f"\n{GREEN}Checking Ollama...{RESET}")
+
+    is_healthy, message = check_ollama_health()
+
+    if not is_healthy:
+        print(f"{YELLOW}{message}{RESET}")
+        print("\nYou can set up Ollama later or use default model.")
+        if confirm("Continue anyway?", default=True):
+            return "granite4:1b"
+        return None
+
+    print(f"{GREEN}✓ {message}{RESET}")
+
+    client = OllamaClient()
+    models = client.list_local_models()
+
+    if not models:
+        print(f"{YELLOW}No local models found.{RESET}")
+        print("Pull a model with: ollama pull granite4:1b")
+        if confirm("Continue with default model?", default=True):
+            return "granite4:1b"
+        return None
+
+    print(f"\nFound {len(models)} local model(s):")
+    model_names: list[str] = [m["name"] for m in models]
+
+    for i, model in enumerate(models, 1):
+        size_mb = model.get("size", 0) / (1024 * 1024)
+        print(f"  {i}. {model['name']} ({size_mb:.1f} MB)")
+
+    default_model = "granite4:1b" if "granite4:1b" in model_names else model_names[0]
+    default_idx = model_names.index(default_model) if default_model in model_names else 0
+
+    if len(models) == 1:
+        print(f"\n{GREEN}Using: {default_model}{RESET}")
+        return default_model
+
+    model_idx = select_option(
+        "Select model to use:",
+        model_names,
+        default=default_idx,
+    )
+
+    selected = model_names[model_idx]
+    print(f"{GREEN}Selected: {selected}{RESET}")
+    return selected
+
+
+def run_wizard(name: str | None = None, force: bool = False, defaults: bool = False) -> None:
     clear_screen()
     print_banner()
 
     print(f"{GREEN}Welcome to Dumclaw v2!{RESET}")
     print("Let's set up your personal AI assistant.\n")
+
+    print_privacy_message()
 
     from dumclaw.config import Config
     from dumclaw.network.keys import NostrKeypair
@@ -196,7 +271,7 @@ def run_wizard(name: str | None = None, force: bool = False, defaults: bool = Fa
         # Bunker
         bunker_options = ["Paste URI", "Generate QR"]
         bunker_method = select_option("Bunker setup:", bunker_options, default=0)
-        setup = None  # Initialize for both paths
+        setup: SetupFlow | None = None  # Initialize for both paths
 
         if bunker_method == 0:
             # Paste URI
@@ -275,6 +350,9 @@ def run_wizard(name: str | None = None, force: bool = False, defaults: bool = Fa
                     import asyncio
 
                     # Save original client secret BEFORE wait_for_connection overwrites it
+                    assert setup is not None, "setup should be assigned before this point"
+                    assert setup.state is not None, "setup.state should be initialized"
+                    assert setup.keys is not None, "setup.keys should be initialized"
                     original_secret = setup.state.secret
                     original_client_nsec = setup.keys.secret_key().to_hex()
                     original_client_npub = setup.keys.public_key().to_hex()
@@ -414,13 +492,13 @@ def run_wizard(name: str | None = None, force: bool = False, defaults: bool = Fa
                 config.set("signing.bunker_secret", bunker_secret)
                 print("  Bunker secret: saved")
             # Use relays from QR setup, not wizard defaults
-            if bunker_method == 1 and setup and setup.state.relays:
+            if bunker_method == 1 and setup and setup.state and setup.state.relays:
                 qr_relays = setup.state.relays
                 config.set("signing.nip46_relays", qr_relays)
                 config.set("signing.relays", json.dumps(qr_relays))
                 print(f"  Relays: {', '.join(qr_relays)}")
             # Save client nsec from QR setup
-            if bunker_method == 1 and setup is not None:
+            if bunker_method == 1 and setup is not None and setup.keys is not None:
                 client_nsec = setup.keys.secret_key().to_hex()
                 config.set("signing.client_nsec", client_nsec)
                 print("  Client keys: saved")
@@ -431,7 +509,13 @@ def run_wizard(name: str | None = None, force: bool = False, defaults: bool = Fa
     else:
         config.set("signing.mode", "bot_keys")
 
-    config.set("llm.model", "granite4:1b")
+    print(f"\n{GREEN}Setting up AI model...{RESET}")
+    selected_model = select_ollama_model()
+    if selected_model is None:
+        print(f"{YELLOW}Using default model: granite4:1b{RESET}")
+        selected_model = "granite4:1b"
+
+    config.set("llm.model", selected_model)
     config.set("llm.tier", "dumclaw")
     config.set("privacy.shield_enabled", True)
     config.set("privacy.cloud_escalation", False)

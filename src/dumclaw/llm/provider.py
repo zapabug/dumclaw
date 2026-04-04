@@ -40,13 +40,14 @@ def get_system_info() -> SystemInfo:
     import psutil
 
     ram = psutil.virtual_memory()
-    ram_gb = ram.total / (1024 ** 3)
+    ram_gb = ram.total / (1024**3)
 
     vram_gb = check_nvidia_smi()
     if vram_gb == 0:
         vram_gb = check_amd_smi()
 
     import platform
+
     os_name = platform.system().lower()
 
     return SystemInfo(
@@ -62,6 +63,7 @@ def check_nvidia_smi() -> float:
     # Try pynvml first (works without sudo in most cases)
     try:
         import pynvml
+
         pynvml.nvmlInit()
         handle = pynvml.nvmlDeviceGetHandleByIndex(0)
         info = pynvml.nvmlDeviceGetMemoryInfo(handle)
@@ -92,7 +94,7 @@ def check_nvidia_smi() -> float:
             timeout=5,
         )
         if result.returncode == 0:
-            vram_mb = float(result.stdout.strip().split('\n')[0])
+            vram_mb = float(result.stdout.strip().split("\n")[0])
             return vram_mb / 1024
     except Exception:
         pass
@@ -110,6 +112,7 @@ def check_amd_smi() -> float:
         )
         if result.returncode == 0:
             import json
+
             data = json.loads(result.stdout)
             # Parse AMD output format
             for device in data.get("card", []):
@@ -152,6 +155,7 @@ def check_lmstudio() -> bool:
     """Check if LM Studio is running."""
     try:
         import requests
+
         resp = requests.get("http://localhost:1234/v1/models", timeout=2)
         return resp.status_code == 200
     except Exception:
@@ -160,7 +164,7 @@ def check_lmstudio() -> bool:
 
 def detect_available_providers() -> list[Provider]:
     """Detect all available LLM providers."""
-    available = []
+    available: list[Provider] = []
     for provider in Provider:
         if provider != Provider.NONE and check_provider(provider):
             available.append(provider)
@@ -176,65 +180,71 @@ def recommend_models(system: SystemInfo) -> list[ModelRecommendation]:
     recommendations = []
 
     if system.vram_gb >= 24:
-        recommendations.extend([
-            ModelRecommendation(
-                name="llama3.3:70b",
-                size="70B",
-                min_ram_gb=48,
-                description="Best quality, needs lots of RAM",
-                recommended=True,
-            ),
-            ModelRecommendation(
-                name="qwen2.5:72b",
-                size="72B",
-                min_ram_gb=48,
-                description="Excellent reasoning, bilingual",
-                recommended=False,
-            ),
-        ])
+        recommendations.extend(
+            [
+                ModelRecommendation(
+                    name="llama3.3:70b",
+                    size="70B",
+                    min_ram_gb=48,
+                    description="Best quality, needs lots of RAM",
+                    recommended=True,
+                ),
+                ModelRecommendation(
+                    name="qwen2.5:72b",
+                    size="72B",
+                    min_ram_gb=48,
+                    description="Excellent reasoning, bilingual",
+                    recommended=False,
+                ),
+            ]
+        )
 
     if system.ram_gb >= 16 or system.vram_gb >= 8:
-        recommendations.extend([
-            ModelRecommendation(
-                name="llama3.2:3b",
-                size="3B",
-                min_ram_gb=6,
-                description="Fast, good for general tasks",
-                recommended=True,
-            ),
-            ModelRecommendation(
-                name="qwen2.5:7b",
-                size="7B",
-                min_ram_gb=8,
-                description="Balanced performance",
-                recommended=True,
-            ),
-            ModelRecommendation(
-                name="mistral-nemo:12b",
-                size="12B",
-                min_ram_gb=14,
-                description="Strong reasoning",
-                recommended=False,
-            ),
-        ])
+        recommendations.extend(
+            [
+                ModelRecommendation(
+                    name="llama3.2:3b",
+                    size="3B",
+                    min_ram_gb=6,
+                    description="Fast, good for general tasks",
+                    recommended=True,
+                ),
+                ModelRecommendation(
+                    name="qwen2.5:7b",
+                    size="7B",
+                    min_ram_gb=8,
+                    description="Balanced performance",
+                    recommended=True,
+                ),
+                ModelRecommendation(
+                    name="mistral-nemo:12b",
+                    size="12B",
+                    min_ram_gb=14,
+                    description="Strong reasoning",
+                    recommended=False,
+                ),
+            ]
+        )
 
     if system.ram_gb >= 8:
-        recommendations.extend([
-            ModelRecommendation(
-                name="phi3.5:3.8b",
-                size="3.8B",
-                min_ram_gb=4,
-                description="Fast, Microsoft model",
-                recommended=True,
-            ),
-            ModelRecommendation(
-                name="granite4:2b",
-                size="2B",
-                min_ram_gb=4,
-                description="IBM, efficient",
-                recommended=False,
-            ),
-        ])
+        recommendations.extend(
+            [
+                ModelRecommendation(
+                    name="phi3.5:3.8b",
+                    size="3.8B",
+                    min_ram_gb=4,
+                    description="Fast, Microsoft model",
+                    recommended=True,
+                ),
+                ModelRecommendation(
+                    name="granite4:2b",
+                    size="2B",
+                    min_ram_gb=4,
+                    description="IBM, efficient",
+                    recommended=False,
+                ),
+            ]
+        )
 
     if system.ram_gb >= 4:
         recommendations.append(

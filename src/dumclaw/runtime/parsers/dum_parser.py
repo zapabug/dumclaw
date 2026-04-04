@@ -6,7 +6,7 @@ Parses JSON output from Dum mode model.
 
 import json
 import re
-from typing import Any
+from typing import Any, cast
 
 
 class DumOutputParser:
@@ -20,27 +20,27 @@ class DumOutputParser:
         text = text.strip()
 
         try:
-            return json.loads(text)
+            return cast(dict[str, Any], json.loads(text))
         except json.JSONDecodeError:
             pass
 
         match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
         if match:
             try:
-                return json.loads(match.group(1))
+                return cast(dict[str, Any], json.loads(match.group(1)))
             except json.JSONDecodeError:
                 pass
 
         match = re.search(r"\{.*\}", text, re.DOTALL)
         if match:
             try:
-                return json.loads(match.group(0))
+                return cast(dict[str, Any], json.loads(match.group(0)))
             except json.JSONDecodeError:
                 pass
 
         return None
 
-    def validate(self, data: dict) -> tuple[bool, str | None]:
+    def validate(self, data: dict[str, Any]) -> tuple[bool, str | None]:
         """Validate parsed action has required fields."""
         if "action" not in data:
             return False, "Missing 'action' field"

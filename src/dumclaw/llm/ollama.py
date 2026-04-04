@@ -5,7 +5,9 @@ Uses the official ollama Python library.
 https://github.com/ollama/ollama-python
 """
 
-from typing import Any
+from __future__ import annotations
+
+from typing import Any, cast
 
 
 class OllamaClient:
@@ -19,10 +21,10 @@ class OllamaClient:
             ollama_url: URL of Ollama server (default: http://localhost:11434)
         """
         self.ollama_url = ollama_url
-        self._client = None
-        self._ollama = None
+        self._client: Any = None
+        self._ollama: Any = None
 
-    def _get_client(self):
+    def _get_client(self) -> Any:
         """Lazy load ollama library."""
         if self._client is None:
             import ollama
@@ -30,6 +32,25 @@ class OllamaClient:
             self._ollama = ollama
             self._client = ollama.Client(host=self.ollama_url)
         return self._client
+
+    def health_check(self) -> tuple[bool, str]:
+        """
+        Check if Ollama server is healthy and accessible.
+
+        Returns:
+            Tuple of (is_healthy, message)
+        """
+        try:
+            client = self._get_client()
+            client.list()
+            return True, "Ollama is running and accessible"
+        except ImportError:
+            return False, "Ollama library not installed (pip install ollama)"
+        except Exception as e:
+            error_msg = str(e).lower()
+            if "connection" in error_msg or "refused" in error_msg:
+                return False, "Cannot connect to Ollama. Is it running? (ollama serve)"
+            return False, f"Ollama error: {e}"
 
     def list_models(self) -> list[dict[str, Any]]:
         """
@@ -52,13 +73,10 @@ class OllamaClient:
         try:
             client = self._get_client()
             response = client.list()
-            # response is ListResponse with .models attribute containing list[Model]
-            local_models = []
+            local_models: list[dict[str, Any]] = []
             for m in response.models:
-                # Filter out cloud models (:cloud suffix or very small size)
                 if ":cloud" in m.model:
                     continue
-                # Filter out remote model stubs (tiny size ~337 bytes)
                 if m.size and m.size < 1000:
                     continue
                 local_models.append(
@@ -85,7 +103,7 @@ class OllamaClient:
         try:
             client = self._get_client()
             response = client.list()
-            cloud_models = []
+            cloud_models: list[dict[str, Any]] = []
             for m in response.models:
                 if ":cloud" in m.model or (m.size and m.size < 1000):
                     cloud_models.append(
@@ -106,7 +124,7 @@ class OllamaClient:
         model: str,
         messages: list[dict[str, str]],
         stream: bool = False,
-        tools: list[dict] | None = None,
+        tools: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """
         Send a chat message and get a response.
@@ -122,7 +140,7 @@ class OllamaClient:
         """
         client = self._get_client()
         try:
-            kwargs = {
+            kwargs: dict[str, Any] = {
                 "model": model,
                 "messages": messages,
                 "stream": stream,
@@ -131,7 +149,7 @@ class OllamaClient:
                 kwargs["tools"] = tools
 
             response = client.chat(**kwargs)
-            return response
+            return cast(dict[str, Any], response)
         except Exception as e:
             print(f"Error calling Ollama: {e}")
             raise
@@ -151,7 +169,7 @@ class OllamaClient:
         try:
             response = client.embed(model=model, input=input)
             if isinstance(input, list):
-                return response.embeddings
+                return cast(list[list[float]], response.embeddings)
             else:
                 return [response.embeddings[0]] if response.embeddings else []
         except Exception as e:
@@ -184,6 +202,6 @@ class OllamaClient:
         """
         try:
             client = self._get_client()
-            return client.show(model)
+            return cast(dict[str, Any], client.show(model))
         except Exception:
             return None

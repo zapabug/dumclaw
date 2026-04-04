@@ -1,0 +1,13 @@
+"""Stub for numpy library."""
+
+from typing import Any
+
+class ndarray:
+    def __init__(self, *args: Any) -> None: ...
+
+def array(a: Any) -> ndarray: ...
+def dot(a: Any, b: Any) -> Any: ...
+
+class linalg:
+    @staticmethod
+    def norm(a: Any) -> float: ...

@@ -1,0 +1,13 @@
+"""Stub for pynvml - NVIDIA Management Library."""
+
+from typing import Any
+
+def nvmlInit() -> None: ...
+def nvmlShutdown() -> None: ...
+def nvmlDeviceGetHandleByIndex(index: int) -> Any: ...
+def nvmlDeviceGetMemoryInfo(handle: Any) -> _MemoryInfo: ...
+
+class _MemoryInfo:
+    total: int
+    free: int
+    used: int

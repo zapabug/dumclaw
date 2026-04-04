@@ -44,7 +44,7 @@ class ProviderRouter:
     async def discovery_chat(
         self,
         messages: list[dict[str, str]],
-        tools: list[dict] | None = None,
+        tools: list[dict[str, Any]] | None = None,
     ) -> Any:
         client, model = self.get_discovery_client()
         return client.chat(model=model, messages=messages, tools=tools)
@@ -52,7 +52,7 @@ class ProviderRouter:
     async def response_chat(
         self,
         messages: list[dict[str, str]],
-        tools: list[dict] | None = None,
+        tools: list[dict[str, Any]] | None = None,
     ) -> Any:
         client, model = self.get_response_client()
         return client.chat(model=model, messages=messages, tools=tools)

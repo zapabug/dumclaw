@@ -6,7 +6,7 @@ Base classes and interfaces for Dumclaw skills.
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from ..config import Config
 
@@ -29,8 +29,8 @@ def is_admin(npub: str) -> bool:
     if not admin_npub or not npub:
         return False
 
-    if npub.startswith("npub1") and admin_npub.startswith("npub1"):
-        return npub == admin_npub
+    if npub.startswith("npub1") and cast(str, admin_npub).startswith("npub1"):
+        return npub == cast(str, admin_npub)
 
     try:
         from nostr_sdk import PublicKey
@@ -129,7 +129,7 @@ class BaseSkill(ABC):
         pass
 
     @abstractmethod
-    async def execute(self, **kwargs) -> SkillResult:
+    async def execute(self, **kwargs: Any) -> SkillResult:
         """
         Execute the skill.
 
