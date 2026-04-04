@@ -4,12 +4,14 @@ Dumclaw v2 - Local AI Agent Platform
 Main CLI entry point
 """
 
+from __future__ import annotations
+
 import argparse
 
 VERSION = "2.0.0"
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(
         prog="dumclaw", description="Dumclaw v2 - Local AI Agent Platform"
     )
@@ -158,7 +160,7 @@ def main():
             cfg.set(args.key, args.value)
             cfg.save()
     elif cmd == "skills":
-        from dumclaw.skills.registry import SkillRegistry
+        from dumclaw.skills.registry import SkillRegistry  # type: ignore[import-untyped]
 
         registry = SkillRegistry()
         if args.action == "list":
@@ -225,11 +227,12 @@ def main():
                 print("Paste your bunker URI (bunker://... or nostrconnect://...):")
                 uri = input().strip()
 
-            async def do_connect():
+            async def do_connect() -> None:
+                nonlocal uri
                 parsed = parse_bunker_uri(uri)
                 if not parsed:
                     print("Invalid bunker URI")
-                    return None
+                    return
 
                 print("Connecting to remote signer...")
                 print("Watch your bunker app for approval prompt...")
@@ -242,9 +245,13 @@ def main():
 
                 if not client:
                     print("Failed to connect to bunker")
-                    return None
+                    return
 
                 user_pubkey = client.user_pubkey
+                if not user_pubkey:
+                    print("Failed to get user pubkey from bunker")
+                    await client.disconnect()
+                    return
 
                 # Save state
                 with open(save_file, "w") as f:
@@ -271,7 +278,6 @@ def main():
                 print(f"    agent.npub = {user_pubkey[:20]}...")
 
                 await client.disconnect()
-                return client
 
             asyncio.run(do_connect())
 
@@ -301,6 +307,7 @@ def main():
         from dumclaw.ui.shell import start_shell
 
         start_shell()
+        return 0
     elif cmd == "bunker":
         import asyncio
 
@@ -311,7 +318,7 @@ def main():
         config = Config.load()
 
         if args.action == "status":
-            if setup._load_state():
+            if setup._load_state() and setup.state:
                 if setup.state.status == "connected":
                     print("✓ Bunker connected")
                     print(f"  Bunker pubkey: {setup.state.bunker_pubkey}")
@@ -335,7 +342,7 @@ def main():
             print("\nWaiting for bunker to connect...")
             print("(Make sure your bunker app is open and connected to the same relays)\n")
 
-            def progress_cb(status, message):
+            def progress_cb(status: str, message: str) -> None:
                 if status == "waiting":
                     print(f"  {message}")
                 elif status == "error":
@@ -353,10 +360,10 @@ def main():
                 print("\nFetching user pubkey from bunker...")
                 from dumclaw.network import connect_to_bunker
 
-                async def get_user_pubkey():
+                async def get_user_pubkey() -> str | None:
                     client = await connect_to_bunker(
                         bunker_pubkey=bunker_pk,
-                        relays=setup.state.relays,
+                        relays=setup.state.relays if setup.state else [],
                     )
                     user_pk = client.user_pubkey if client else None
                     await client.disconnect() if client else None
@@ -376,7 +383,7 @@ def main():
                         {
                             "bunker_pubkey": bunker_pk,
                             "user_pubkey": user_pubkey,
-                            "relays": setup.state.relays,
+                            "relays": setup.state.relays if setup.state else [],
                         },
                         f,
                     )
@@ -406,13 +413,17 @@ def main():
         if args.action in ("sync", "refresh"):
             print("Syncing contacts from relays...")
             asyncio.run(contacts.sync())
-            print(f"✓ Synced {len(contacts.contacts)} contacts")
+            contacts_count = len(contacts._contacts)
+            print(f"✓ Synced {contacts_count} contacts")
         elif args.action == "list":
-            if not contacts.contacts:
+            contacts_list = list(contacts._contacts.values())
+            if not contacts_list:
                 print("No contacts. Run 'dumclaw contacts sync' first.")
             else:
-                print(f"Contacts ({len(contacts.contacts)}):")
-                for name, pubkey in contacts.contacts.items():
+                print(f"Contacts ({len(contacts_list)}):")
+                for contact in contacts_list:
+                    pubkey = contact.pubkey
+                    name = contact.alias or pubkey[:8]
                     short_pk = f"{pubkey[:12]}...{pubkey[-6:]}" if len(pubkey) > 20 else pubkey
                     print(f"  {name}: {short_pk}")
 
@@ -467,8 +478,10 @@ def main():
         print()
         print("Run 'dumclaw <command> --help' for more info")
 
+    return 0
 
-def print_banner():
+
+def print_banner() -> None:
     print(f"""
     ██████╗  ██████╗  ██████╗ ███╗   ███╗    ██╗███╗   ██╗
     ██╔══██╗██╔════╝ ██╔═══██╗████╗ ████║   ███████║████╗ ███║

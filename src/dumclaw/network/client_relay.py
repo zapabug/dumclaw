@@ -95,7 +95,7 @@ class ClientRelay:
             if not nsec:
                 return None
 
-            from nostr_sdk import SecretKey, nip44_decrypt, PublicKey
+            from nostr_sdk import PublicKey, SecretKey, nip44_decrypt
 
             sk = SecretKey.from_hex(nsec)
             sender_pk = PublicKey.parse(sender_hex)

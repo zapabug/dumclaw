@@ -13,7 +13,7 @@ Rules:
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import Any, cast, TYPE_CHECKING
+from typing import Any, cast
 
 from ..config import Config
 from ..contacts import get_contacts_manager

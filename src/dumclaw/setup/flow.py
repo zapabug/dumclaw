@@ -12,6 +12,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, cast
 
 try:
     from nostr_sdk import (
@@ -37,11 +38,11 @@ class SetupState:
     secret: str = ""
     client_pubkey: str = ""
     bunker_pubkey: str | None = None
-    relays: list = []
+    relays: list[str] = []
     status: str = "pending"  # pending, waiting, connected, error
     error: str | None = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if self.relays is None:
             self.relays = [
                 "wss://relay.primal.net",
@@ -62,15 +63,15 @@ class SetupFlow:
     5. Dumclaw calls setup_key_in_bunker()
     """
 
-    def __init__(self, state_dir: Path | None = None):
+    def __init__(self, state_dir: Path | None = None) -> None:
         self.state_dir = state_dir or Path.home() / ".dumclaw"
         self.state_file = self.state_dir / "setup_state.json"
         self.keys: Keys | None = None
         self.state: SetupState | None = None
-        self._listeners: list = []
-        self._connection_task: asyncio.Task | None = None
+        self._listeners: list[Callable[..., Any]] = []
+        self._connection_task: asyncio.Task[None] | None = None
 
-    def generate_qr_data(self, relays: list | None = None) -> dict:
+    def generate_qr_data(self, relays: list[str] | None = None) -> dict[str, Any]:
         """
         Generate data for QR code display.
 
@@ -132,10 +133,10 @@ class SetupFlow:
         """Get the connection URI for QR code."""
         if not self.state:
             data = self.generate_qr_data()
-            return data["uri"]
+            return cast(str, data["uri"])
         return f"nostrconnect://{self.state.client_pubkey}?secret={self.state.secret}&name=Dumclaw"
 
-    def _save_state(self):
+    def _save_state(self) -> None:
         """Save setup state to disk."""
         if not self.state:
             return
@@ -181,7 +182,7 @@ class SetupFlow:
             return False
 
     async def wait_for_connection(
-        self, timeout: int = 120, progress_callback: Callable | None = None
+        self, timeout: int = 120, progress_callback: Callable[..., Any] | None = None
     ) -> str:
         """
         Wait for bunker to connect.
@@ -205,6 +206,7 @@ class SetupFlow:
             try:
                 import websockets
 
+                assert self.keys is not None
                 sk = self.keys.secret_key()
 
                 async with websockets.connect(relay, ping_interval=None) as ws:
@@ -242,7 +244,7 @@ class SetupFlow:
                         "id": req_id,
                         "method": "connect",
                         "params": [
-                            self.state.secret,  # Secret for auth
+                            self.state.secret if self.state else "",  # Secret for auth
                             "Dumclaw Setup",
                             "get_public_key,sign_event,get_encryption_key,set_encryption_key",
                         ],
@@ -253,8 +255,10 @@ class SetupFlow:
                     )
 
                     # Build event - no p-tag since we don't know bunker's pubkey yet
-                    builder = EventBuilder(Kind(24133), encrypted)
-                    signed = builder.build(self.keys.public_key()).sign_with_keys(self.keys)
+                    builder = cast(Any, EventBuilder(Kind(24133), encrypted))
+                    signed = (
+                        cast(Any, builder).build(self.keys.public_key()).sign_with_keys(self.keys)
+                    )
                     event = json.loads(signed.as_json())
 
                     await ws.send(json.dumps(["EVENT", event]))
@@ -299,7 +303,8 @@ class SetupFlow:
 
                                         # Extract secret if provided
                                         if isinstance(result, str) and result.endswith(", "):
-                                            self.state.secret = result[:-2]
+                                            if self.state:
+                                                self.state.secret = result[:-2]
                                             print("[QR Setup] Got bunker secret")
 
                                         # Now request Amber signature for connection confirmation
@@ -345,13 +350,17 @@ class SetupFlow:
                                             json.dumps(sign_request),
                                             Nip44Version.V2,
                                         )
-                                        sign_builder = EventBuilder(Kind(24133), encrypted_sign)
-                                        sign_builder = sign_builder.tags(
+                                        sign_builder = cast(
+                                            Any, EventBuilder(Kind(24133), encrypted_sign)
+                                        )
+                                        sign_builder = cast(Any, sign_builder).tags(
                                             [Tag.parse(["p", bunker_pk])]
                                         )
-                                        sign_event = sign_builder.build(
-                                            self.keys.public_key()
-                                        ).sign_with_keys(self.keys)
+                                        sign_event = (
+                                            cast(Any, sign_builder)
+                                            .build(self.keys.public_key())
+                                            .sign_with_keys(self.keys)
+                                        )
                                         sign_event_json = json.loads(sign_event.as_json())
                                         await ws.send(json.dumps(["EVENT", sign_event_json]))
                                         print(
@@ -390,13 +399,16 @@ class SetupFlow:
                                                                 )
 
                                                                 await ws.close()
-                                                                self.state.bunker_pubkey = bunker_pk
-                                                                self.state.status = "connected"
+                                                                if self.state:
+                                                                    self.state.bunker_pubkey = (
+                                                                        bunker_pk
+                                                                    )
+                                                                    self.state.status = "connected"
                                                                 self._save_state()
                                                                 print(
                                                                     "[QR Setup] Connection confirmed!"
                                                                 )
-                                                                return bunker_pk
+                                                                return cast(str, bunker_pk)
                                                             elif confirm_response.get("error"):
                                                                 print(
                                                                     f"[QR Setup] Amber denied: {confirm_response.get('error')}",
@@ -547,9 +559,12 @@ class SetupFlow:
                     )
 
                     # Build event WITH p-tag per NIP-46 spec
-                    builder = EventBuilder(Kind(24133), encrypted)
-                    builder = builder.tags([Tag.parse(["p", bunker_pk])])
-                    signed = builder.build(self.keys.public_key()).sign_with_keys(self.keys)
+                    assert self.keys is not None
+                    builder = cast(Any, EventBuilder(Kind(24133), encrypted))
+                    builder = cast(Any, builder).tags([Tag.parse(["p", bunker_pk])])
+                    signed = (
+                        cast(Any, builder).build(self.keys.public_key()).sign_with_keys(self.keys)
+                    )
                     event = json.loads(signed.as_json())
 
                     await ws.send(json.dumps(["EVENT", event]))
@@ -608,7 +623,7 @@ class SetupFlow:
         print("[QR Setup] No pubkey response from any relay")
         return None
 
-    def clear(self):
+    def clear(self) -> None:
         """Clear setup state and start fresh."""
         if self.state_file.exists():
             self.state_file.unlink()

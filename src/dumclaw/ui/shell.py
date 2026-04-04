@@ -28,7 +28,7 @@ def get_input(prompt: str) -> str:
         return ""
 
 
-def setup_readline(history_file: str = "~/.dumclaw/shell_history"):
+def setup_readline(history_file: str = "~/.dumclaw/shell_history") -> None:
     """Setup readline with history."""
     if not HAS_READLINE:
         return
@@ -46,7 +46,7 @@ def setup_readline(history_file: str = "~/.dumclaw/shell_history"):
     readline.set_history_length(1000)
 
 
-def save_history(history_file: str = "~/.dumclaw/shell_history"):
+def save_history(history_file: str = "~/.dumclaw/shell_history") -> None:
     """Save readline history."""
     if not HAS_READLINE:
         return
@@ -194,7 +194,7 @@ Type 'help' for available commands, 'exit' to quit.
     print("Exiting shell...")
 
 
-async def _init_llm():
+async def _init_llm() -> Any | None:
     """Initialize LLM client."""
     try:
         from dumclaw.llm.ollama import OllamaClient
@@ -215,7 +215,7 @@ def _create_agent(config: Any, llm: Any) -> Any:
     return DumclawAgent(config=config, llm_client=llm)
 
 
-def start_shell():
+def start_shell() -> None:
     """Entry point for dumclaw shell command."""
     try:
         asyncio.run(run_shell())

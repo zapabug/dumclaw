@@ -3,6 +3,8 @@ Dumclaw v2 - Onboarding Wizard
 Modern interactive CLI setup
 """
 
+from __future__ import annotations
+
 import json
 import re
 import sys
@@ -271,7 +273,7 @@ def run_wizard(name: str | None = None, force: bool = False, defaults: bool = Fa
         # Bunker
         bunker_options = ["Paste URI", "Generate QR"]
         bunker_method = select_option("Bunker setup:", bunker_options, default=0)
-        setup: SetupFlow | None = None  # Initialize for both paths
+        setup = None  # type: SetupFlow | None  # Initialize for both paths
 
         if bunker_method == 0:
             # Paste URI

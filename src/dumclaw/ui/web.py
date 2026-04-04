@@ -3,17 +3,19 @@ Dumclaw v2 - Web UI
 Control Center with retro-futuristic design
 """
 
+from __future__ import annotations
+
 import asyncio
 import json
 import sqlite3
 import time
 from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import Any, cast
 
 import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from nostr_sdk import SecretKey
 
@@ -71,11 +73,11 @@ class DumclawWeb:
         self.startup_sequence: list[StartupItem] = []
         self.relays: dict[str, RelayStatus] = {}
         self.cron_jobs: list[CronJob] = []
-        self.conversation: list[dict] = []
+        self.conversation: list[dict[str, Any]] = []
         self._startup_complete = False
-        self.logs: list[dict] = []
+        self.logs: list[dict[str, Any]] = []
         self._max_logs = 100
-        self._relay_manager = None
+        self._relay_manager: Any = None
 
         self._setup_routes()
         self._setup_default_relays()
@@ -105,7 +107,7 @@ class DumclawWeb:
             self.log("WARN", f"Ollama not available: {e}")
             self.update_startup_item("Ollama listening", "error")
 
-    def _setup_vue_static(self):
+    def _setup_vue_static(self) -> None:
         """Setup static file serving for Vue build."""
         from pathlib import Path
 
@@ -115,7 +117,24 @@ class DumclawWeb:
                 "/assets", StaticFiles(directory=str(dist_path / "assets")), name="assets"
             )
 
-    def _serve_vue_or_html(self):
+    def _render_control_center(self) -> str:
+        """Render embedded HTML fallback for control center."""
+        return """<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Dumclaw Control Center</title>
+    <style>
+        body { font-family: monospace; background: #1a1a2e; color: #eee; padding: 20px; }
+    </style>
+</head>
+<body>
+    <h1>Dumclaw Control Center</h1>
+    <p>Loading...</p>
+</body>
+</html>"""
+
+    def _serve_vue_or_html(self) -> FileResponse | HTMLResponse:
         """Serve Vue build if available, otherwise fall back to embedded HTML."""
         from pathlib import Path
 
@@ -128,27 +147,25 @@ class DumclawWeb:
         """Get Dumclaw's pubkey in hex format."""
         config = Config.load()
 
-        # Try agent.npub first
-        npub = config.get("agent.npub")
+        npub: str | None = config.get("agent.npub")
         if not npub:
-            # Try signing.user_pubkey for nip46 mode
             npub = config.get("signing.user_pubkey")
 
         if not npub:
             return None
 
-        # Convert to hex if npub format
         if npub.startswith("npub1"):
             try:
                 from nostr_sdk import PublicKey
 
-                return PublicKey.from_bech32(npub).to_hex()
+                hex_val: str = PublicKey.parse(npub).to_hex()
+                return hex_val
             except Exception:
                 return None
 
         return npub
 
-    async def _on_relay_event(self, event: dict, sub_id: str, relay: str):
+    async def _on_relay_event(self, event: dict[str, Any], sub_id: str, relay: str) -> None:
         """Handle events from relay - DMs and NIP-46 bunker requests."""
         try:
             kind = event.get("kind")
@@ -205,7 +222,7 @@ class DumclawWeb:
                 try:
                     from nostr_sdk import PublicKey
 
-                    admin_hex = PublicKey.from_bech32(admin_npub).to_hex()
+                    admin_hex = PublicKey.parse(admin_npub).to_hex()
                     if admin_hex.lower() == sender_lower:
                         return True
                 except Exception:
@@ -220,7 +237,7 @@ class DumclawWeb:
                 try:
                     from nostr_sdk import PublicKey
 
-                    hex_pk = PublicKey.from_bech32(npub).to_hex()
+                    hex_pk = PublicKey.parse(npub).to_hex()
                     if hex_pk.lower() == sender_lower:
                         return True
                 except Exception:
@@ -230,7 +247,7 @@ class DumclawWeb:
 
         return False
 
-    async def _process_dm_message(self, sender: str, message: str):
+    async def _process_dm_message(self, sender: str, message: str) -> None:
         """Process DM message through LLM."""
         print(f"[DM] Processing message from {sender[:16]}...: {message[:50]}...")
         # Add to conversation as user message
@@ -242,14 +259,14 @@ class DumclawWeb:
             }
         )
         # Broadcast update
-        await self.broadcast({"action": "conversation_update", "messages": self.conversation[-5:]})
+        await self._broadcast_startup_async()
         # TODO: Route to LLM and get response
 
-    def _init_startup_sequence(self):
+    def _init_startup_sequence(self) -> None:
         """Initialize empty startup sequence (space launch only)."""
         self.startup_sequence = []
 
-    def add_startup_item(self, name: str, status: str = "done"):
+    def add_startup_item(self, name: str, status: str = "done") -> None:
         """Add or update a startup item."""
         for item in self.startup_sequence:
             if item.name.lower() in name.lower() or name.lower() in item.name.lower():
@@ -260,7 +277,7 @@ class DumclawWeb:
         self.startup_sequence.append(StartupItem(name, status))
         self._broadcast_startup()
 
-    def update_startup_item(self, name: str, status: str):
+    def update_startup_item(self, name: str, status: str) -> None:
         """Update an existing startup item status and auto-advance."""
         for item in self.startup_sequence:
             if name.lower() in item.name.lower():
@@ -278,7 +295,7 @@ class DumclawWeb:
         self.startup_sequence.append(new_item)
         self._broadcast_startup()
 
-    def complete_startup(self):
+    def complete_startup(self) -> None:
         """Mark startup as complete and update all items."""
         for item in self.startup_sequence:
             if item.status == "running":
@@ -287,7 +304,7 @@ class DumclawWeb:
         self._broadcast_startup()
         self.log("INFO", "Dumclaw initialized")
 
-    def log(self, level: str, message: str):
+    def log(self, level: str, message: str) -> None:
         """Add a log entry with timestamp and broadcast to WebSocket."""
         timestamp = datetime.now().strftime("%H:%M:%S")
         entry = {
@@ -300,34 +317,28 @@ class DumclawWeb:
             self.logs = self.logs[-self._max_logs :]
         self._broadcast_log(entry)
 
-    def _broadcast_log(self, entry: dict):
+    def _broadcast_log(self, entry: dict[str, Any]) -> None:
         """Broadcast a log entry to all WebSocket clients."""
         for ws in self.websockets:
             try:
                 import asyncio
 
-                if asyncio.iscoroutinefunction(ws.send_json):
-                    asyncio.create_task(ws.send_json({"type": "log", "data": entry}))
-                else:
-                    ws.send_json({"type": "log", "data": entry})
+                asyncio.create_task(ws.send_json({"type": "log", "data": entry}))
             except Exception:
                 pass
 
-    def _broadcast_startup(self):
+    def _broadcast_startup(self) -> None:
         """Broadcast startup sequence to all WebSocket clients."""
         items = [{"name": item.name, "status": item.status} for item in self.startup_sequence]
         for ws in self.websockets:
             try:
                 import asyncio
 
-                if asyncio.iscoroutinefunction(ws.send_json):
-                    asyncio.create_task(ws.send_json({"action": "startup", "items": items}))
-                else:
-                    ws.send_json({"action": "startup", "items": items})
+                asyncio.create_task(ws.send_json({"action": "startup", "items": items}))
             except Exception:
                 pass
 
-    async def _broadcast_startup_async(self):
+    async def _broadcast_startup_async(self) -> None:
         """Async version for internal use."""
         items = [{"name": item.name, "status": item.status} for item in self.startup_sequence]
         for ws in self.websockets:
@@ -336,11 +347,11 @@ class DumclawWeb:
             except Exception:
                 pass
 
-    def get_startup_items(self) -> list[dict]:
+    def get_startup_items(self) -> list[dict[str, Any]]:
         """Get current startup sequence."""
         return [{"name": item.name, "status": item.status} for item in self.startup_sequence]
 
-    def _setup_default_relays(self):
+    def _setup_default_relays(self) -> None:
         """Setup relay list from config or defaults."""
         from dumclaw.config import Config
 
@@ -387,35 +398,35 @@ class DumclawWeb:
         for url in relays:
             self.relays[url] = RelayStatus(url)
 
-    def _setup_default_cron_jobs(self):
+    def _setup_default_cron_jobs(self) -> None:
         """Setup default cron jobs."""
         self.cron_jobs = [
             CronJob("Daily Check-in", "0 9 * * *", "status_check"),
             CronJob("Memory Sync", "*/15 * * * *", "memory_sync"),
         ]
 
-    def _setup_routes(self):
+    def _setup_routes(self) -> None:
         """Setup FastAPI routes."""
 
         self._setup_vue_static()
 
         @self.app.get("/")
-        async def root():
+        async def root() -> FileResponse | HTMLResponse:
             return self._serve_vue_or_html()
 
         @self.app.get("/api/status")
-        async def get_status():
+        async def get_status() -> dict[str, Any]:
             return self._get_status_json()
 
         @self.app.get("/api/session")
-        async def get_session():
+        async def get_session() -> dict[str, Any]:
             from dumclaw.runtime.session import get_session_manager
 
             manager = get_session_manager()
             return {"state": manager.get_state_value()}
 
         @self.app.post("/api/session/start")
-        async def start_session():
+        async def start_session() -> dict[str, Any]:
             from dumclaw.runtime.session import get_session_manager
 
             manager = get_session_manager()
@@ -423,7 +434,7 @@ class DumclawWeb:
             return {"success": success, "state": manager.get_state_value()}
 
         @self.app.post("/api/session/stop")
-        async def stop_session():
+        async def stop_session() -> dict[str, Any]:
             from dumclaw.runtime.session import get_session_manager
 
             manager = get_session_manager()
@@ -431,11 +442,11 @@ class DumclawWeb:
             return {"success": success, "state": manager.get_state_value()}
 
         @self.app.get("/api/relays")
-        async def get_relays():
+        async def get_relays() -> list[dict[str, Any]]:
             return self._get_relays_json()
 
         @self.app.post("/api/relays")
-        async def add_relay(data: dict):
+        async def add_relay(data: dict[str, Any]) -> JSONResponse:
             """Add a relay with connection test."""
             from dumclaw.config import Config
 
@@ -450,7 +461,7 @@ class DumclawWeb:
                 result = await self._test_relay_connection(url)
                 if result["success"]:
                     config = Config.load()
-                    relays = config.get("network.relays", [])
+                    relays: list[str] = config.get("network.relays", [])
                     if isinstance(relays, str):
                         import json
 
@@ -470,7 +481,7 @@ class DumclawWeb:
                 return JSONResponse({"success": False, "error": str(e)})
 
         @self.app.delete("/api/relays")
-        async def remove_relay(url: str):
+        async def remove_relay(url: str) -> JSONResponse:
             """Remove a relay."""
             from dumclaw.config import Config
 
@@ -478,7 +489,7 @@ class DumclawWeb:
                 return JSONResponse({"success": False, "error": "No URL provided"})
 
             config = Config.load()
-            relays = config.get("network.relays", [])
+            relays: list[str] = config.get("network.relays", [])
             if isinstance(relays, str):
                 import json
 
@@ -491,22 +502,22 @@ class DumclawWeb:
             return JSONResponse({"success": True, "relays": relays})
 
         @self.app.get("/api/cron-jobs")
-        async def get_cron_jobs():
+        async def get_cron_jobs() -> list[dict[str, Any]]:
             return self._get_cron_jobs_json()
 
         @self.app.get("/api/startup")
-        async def get_startup():
+        async def get_startup() -> JSONResponse:
             return JSONResponse({"items": self.get_startup_items()})
 
         @self.app.get("/api/logs")
-        async def get_logs():
+        async def get_logs() -> JSONResponse:
             logs = self.logs[-50:]
             errors = [log for log in logs if log.get("level") in ("ERROR", "WARN")]
             others = [log for log in logs if log.get("level") not in ("ERROR", "WARN")]
             return JSONResponse({"logs": errors + others})
 
         @self.app.get("/api/npubs")
-        async def get_npubs():
+        async def get_npubs() -> JSONResponse:
             """Get npub info for toggle."""
             from dumclaw.config import Config
 
@@ -521,7 +532,7 @@ class DumclawWeb:
             )
 
         @self.app.post("/api/npub/toggle")
-        async def toggle_npub():
+        async def toggle_npub() -> JSONResponse:
             """Toggle between Dumclaw and owner npub."""
             self._npub_view = (
                 "owner" if getattr(self, "_npub_view", "dumclaw") == "dumclaw" else "dumclaw"
@@ -534,7 +545,7 @@ class DumclawWeb:
             )
 
         @self.app.post("/api/security/add-npub")
-        async def add_npub(data: dict):
+        async def add_npub(data: dict[str, Any]) -> JSONResponse:
             """Add an npub to allowed list (requires bunker permission in nip46 mode)."""
             npub = data.get("npub", "").strip()
             if not npub:
@@ -547,7 +558,7 @@ class DumclawWeb:
             from dumclaw.config import Config
 
             config = Config.load()
-            allowed = config.get("security.allowed_npubs", [])
+            allowed: list[str] = config.get("security.allowed_npubs", [])
 
             if npub not in allowed:
                 allowed.append(npub)
@@ -557,7 +568,7 @@ class DumclawWeb:
             return JSONResponse({"success": True, "allowed_npubs": allowed})
 
         @self.app.post("/api/security/remove-npub")
-        async def remove_npub(data: dict):
+        async def remove_npub(data: dict[str, Any]) -> JSONResponse:
             """Remove an npub from allowed list (requires bunker permission in nip46 mode)."""
             npub = data.get("npub", "").strip()
 
@@ -568,7 +579,7 @@ class DumclawWeb:
             from dumclaw.config import Config
 
             config = Config.load()
-            allowed = config.get("security.allowed_npubs", [])
+            allowed: list[str] = config.get("security.allowed_npubs", [])
 
             if npub in allowed:
                 allowed.remove(npub)
@@ -578,15 +589,15 @@ class DumclawWeb:
             return JSONResponse({"success": True, "allowed_npubs": allowed})
 
         @self.app.get("/api/system-stats")
-        async def get_system_stats():
+        async def get_system_stats() -> dict[str, Any]:
             return self._get_system_stats_json()
 
         @self.app.get("/api/models")
-        async def get_models():
+        async def get_models() -> dict[str, Any]:
             return self._get_models_json()
 
         @self.app.post("/api/models/switch")
-        async def switch_model(data: dict):
+        async def switch_model(data: dict[str, Any]) -> dict[str, Any]:
             model = data.get("model")
             if not model:
                 return {"success": False, "error": "No model specified"}
@@ -596,22 +607,20 @@ class DumclawWeb:
             return {"success": False, "error": f"Failed to switch model: {error}"}
 
         @self.app.get("/api/conversation")
-        async def get_conversation():
+        async def get_conversation() -> JSONResponse:
             return JSONResponse({"messages": list(reversed(self.conversation[-50:]))})
 
         @self.app.get("/api/memory/search")
-        async def search_memory(q: str = ""):
+        async def search_memory(q: str = "") -> JSONResponse:
             """Search memories by query."""
             if not q:
                 return JSONResponse({"results": [], "query": q})
             try:
-                from dumclaw.memory.embedding import get_embedder
                 from dumclaw.memory.encrypted_store import EncryptedMemoryStore
 
                 store = EncryptedMemoryStore()
-                embedder = get_embedder()
 
-                results = await store.search_memories(q, embedder=embedder, limit=5)
+                results = await store.search_memories(q, limit=5)
                 memories = []
                 for memory, score in results:
                     memories.append(
@@ -627,7 +636,7 @@ class DumclawWeb:
                 return JSONResponse({"results": [], "query": q, "error": str(e)})
 
         @self.app.post("/api/message")
-        async def send_message(data: dict):
+        async def send_message(data: dict[str, Any]) -> dict[str, Any]:
             message = data.get("message", "")
             if message:
                 self.conversation.append(
@@ -638,7 +647,7 @@ class DumclawWeb:
             return {"success": False, "error": "Empty message"}
 
         @self.app.post("/api/tier")
-        async def set_tier(data: dict):
+        async def set_tier(data: dict[str, Any]) -> dict[str, Any]:
             """Switch tier and remember current model's position."""
             from dumclaw.config import Config
 
@@ -667,7 +676,7 @@ class DumclawWeb:
                 return {"success": False, "error": "Invalid tier"}
 
         @self.app.get("/api/cloud/settings")
-        async def get_cloud_settings():
+        async def get_cloud_settings() -> JSONResponse:
             """Get cloud settings."""
             from dumclaw.config import Config
 
@@ -683,7 +692,7 @@ class DumclawWeb:
             )
 
         @self.app.post("/api/cloud/settings")
-        async def save_cloud_settings(data: dict):
+        async def save_cloud_settings(data: dict[str, Any]) -> dict[str, Any]:
             """Save cloud settings."""
             from dumclaw.config import Config
 
@@ -704,7 +713,7 @@ class DumclawWeb:
             return {"success": True}
 
         @self.app.get("/api/cloud/test")
-        async def test_cloud_connection():
+        async def test_cloud_connection() -> dict[str, Any]:
             """Test cloud endpoint connection."""
             from dumclaw.config import Config
 
@@ -732,7 +741,7 @@ class DumclawWeb:
                 return {"success": False, "error": str(e)}
 
         @self.app.get("/api/filters/settings")
-        async def get_filters_settings():
+        async def get_filters_settings() -> JSONResponse:
             """Get filters settings."""
             from dumclaw.config import Config
 
@@ -747,7 +756,7 @@ class DumclawWeb:
             )
 
         @self.app.post("/api/filters/settings")
-        async def save_filters_settings(data: dict):
+        async def save_filters_settings(data: dict[str, Any]) -> dict[str, Any]:
             """Save filters settings."""
             from dumclaw.config import Config
 
@@ -766,7 +775,7 @@ class DumclawWeb:
             return {"success": True}
 
         @self.app.get("/api/privacy/settings")
-        async def get_privacy_settings():
+        async def get_privacy_settings() -> JSONResponse:
             """Get privacy settings."""
             from dumclaw.config import Config
 
@@ -779,7 +788,7 @@ class DumclawWeb:
             )
 
         @self.app.post("/api/privacy/settings")
-        async def save_privacy_settings(data: dict):
+        async def save_privacy_settings(data: dict[str, Any]) -> dict[str, Any]:
             """Save privacy settings."""
             from dumclaw.config import Config
 
@@ -794,7 +803,7 @@ class DumclawWeb:
             return {"success": True}
 
         @self.app.get("/api/skills/list")
-        async def get_skills():
+        async def get_skills() -> JSONResponse:
             """Get list of available skills."""
             return JSONResponse(
                 {
@@ -816,14 +825,14 @@ class DumclawWeb:
             )
 
         @self.app.post("/api/skills/toggle")
-        async def toggle_skill(data: dict):
+        async def toggle_skill(data: dict[str, Any]) -> dict[str, Any]:
             """Toggle a skill on/off."""
             skill_name = data.get("name", "")
             enabled = data.get("enabled", True)
             return {"success": True, "skill": skill_name, "enabled": enabled}
 
         @self.app.websocket("/ws")
-        async def websocket_endpoint(websocket: WebSocket):
+        async def websocket_endpoint(websocket: WebSocket) -> None:
             await websocket.accept()
             self.websockets.append(websocket)
             try:
@@ -834,7 +843,7 @@ class DumclawWeb:
                 self.websockets.remove(websocket)
 
         @self.app.get("/api/setup/qr")
-        async def get_setup_qr():
+        async def get_setup_qr() -> JSONResponse:
             """Generate QR code data for bunker setup."""
             from dumclaw.setup.flow import SetupFlow
 
@@ -850,7 +859,7 @@ class DumclawWeb:
             )
 
         @self.app.get("/api/setup/qr.png")
-        async def get_setup_qr_image():
+        async def get_setup_qr_image() -> Response | JSONResponse:
             """Get QR code as PNG image."""
             from dumclaw.setup.flow import SetupFlow
 
@@ -874,10 +883,8 @@ class DumclawWeb:
                 img = qr.make_image(fill_color="black", back_color="white")
 
                 buf = io.BytesIO()
-                img.save(buf, format="PNG")
+                img.save(buf)
                 buf.seek(0)
-
-                from fastapi.responses import Response
 
                 return Response(content=buf.read(), media_type="image/png")
 
@@ -885,7 +892,7 @@ class DumclawWeb:
                 return JSONResponse({"error": "qrcode library not installed"}, status_code=500)
 
         @self.app.get("/api/setup/status")
-        async def get_setup_status():
+        async def get_setup_status() -> JSONResponse:
             """Check setup connection status."""
             from dumclaw.setup.flow import SetupFlow
 
@@ -903,7 +910,7 @@ class DumclawWeb:
             return JSONResponse({"status": "pending"})
 
         @self.app.post("/api/setup/wait")
-        async def wait_for_bunker():
+        async def wait_for_bunker() -> JSONResponse:
             """Wait for bunker connection (long-poll)."""
             from dumclaw.setup.flow import SetupFlow
 
@@ -924,7 +931,7 @@ class DumclawWeb:
                 return JSONResponse({"success": False, "error": str(e)})
 
         @self.app.post("/api/setup/complete")
-        async def complete_setup():
+        async def complete_setup() -> JSONResponse:
             """Complete the setup by initializing encryption key in bunker."""
             import json
 
@@ -949,7 +956,6 @@ class DumclawWeb:
                 if not user_pubkey:
                     return JSONResponse({"success": False, "error": "Failed to get user pubkey"})
 
-                # Save connection state
                 state_file = setup.state_dir / "nip46_connection.json"
                 with open(state_file, "w") as f:
                     json.dump(
@@ -968,7 +974,7 @@ class DumclawWeb:
                 return JSONResponse({"success": False, "error": str(e)})
 
         @self.app.post("/api/dm")
-        async def send_dm(data: dict):
+        async def send_dm(data: dict[str, Any]) -> JSONResponse:
             """Send a DM via DMSkill (supports both NIP-46 bunker and bot_keys)."""
             from dumclaw.skills.dm import get_dm_skill
 
@@ -989,7 +995,7 @@ class DumclawWeb:
             except Exception as e:
                 return JSONResponse({"success": False, "error": str(e)})
 
-    async def _handle_ws_message(self, ws: WebSocket, data: str):
+    async def _handle_ws_message(self, ws: WebSocket, data: str) -> None:
         """Handle WebSocket message."""
         try:
             msg = json.loads(data)
@@ -1084,7 +1090,7 @@ class DumclawWeb:
         initialize_skills()
         tools = get_tools_functions()
 
-        llm_client = None
+        llm_client: OllamaClient | CustomLLMClient | None = None
         is_custom_endpoint = False
 
         if self.agent and self.agent.llm_client:
@@ -1125,7 +1131,9 @@ class DumclawWeb:
             tool_call_count = 0
 
             while tool_call_count < max_tool_calls:
-                result = llm_client.chat(
+                if llm_client is None:
+                    return {"content": "No LLM client available", "type": "error"}
+                result = cast(Any, llm_client).chat(
                     model=model,
                     messages=messages,
                     tools=tools if tools else None,
@@ -1159,11 +1167,14 @@ class DumclawWeb:
                     self.log("SKILL", f"{func_name}: {'OK' if skill_result.success else 'FAIL'}")
 
                     messages.append(
-                        {
-                            "role": "assistant",
-                            "content": None,
-                            "tool_calls": [tool_call],
-                        }
+                        cast(
+                            dict[str, Any],
+                            {
+                                "role": "assistant",
+                                "content": None,
+                                "tool_calls": [tool_call],
+                            },
+                        )
                     )
                     messages.append(
                         {
@@ -1427,7 +1438,7 @@ Privacy shield is active.""",
 
     def _get_dumclaw_npub(self) -> str | None:
         """Get Dumclaw's own npub (in npub format)."""
-        hex_pk = None
+        hex_pk: str | None = None
         if self.agent and self.agent.config:
             hex_pk = self.agent.config.get("agent.npub")
         if not hex_pk:
@@ -1446,7 +1457,8 @@ Privacy shield is active.""",
             from nostr_sdk import PublicKey
 
             pk = PublicKey.parse(hex_pk)
-            return pk.to_bech32()
+            bech32: str = pk.to_bech32()
+            return bech32
         except Exception:
             return hex_pk
 
@@ -1478,13 +1490,17 @@ Privacy shield is active.""",
     def _get_memory_count(self) -> int:
         """Get the number of memories stored."""
         try:
+            from pathlib import Path
+
             from dumclaw.memory.encrypted_store import EncryptedMemoryStore
 
             store = EncryptedMemoryStore()
-            conn = sqlite3.connect(str(store.memory_dir / "index.db"))
+            memory_dir: Path = getattr(store, "memory_dir", Path("."))
+            conn = sqlite3.connect(str(memory_dir / "index.db"))
             cursor = conn.cursor()
             cursor.execute("SELECT COUNT(*) FROM memory_index")
-            count = cursor.fetchone()[0]
+            row: tuple[int, ...] | None = cursor.fetchone()
+            count: int = row[0] if row else 0
             conn.close()
             return count
         except Exception:
@@ -1496,16 +1512,18 @@ Privacy shield is active.""",
             from dumclaw.memory.encrypted_store import EncryptedMemoryStore
 
             store = EncryptedMemoryStore()
-            if store._nip46_signer:
+            nip46_signer = getattr(store, "_nip46_signer", None)
+            key_loaded = getattr(store, "_key_loaded", False)
+            if nip46_signer:
                 return "bunker"
-            elif store._key_loaded:
+            elif key_loaded:
                 return "local"
             else:
                 return "unlocked"
         except Exception:
             return "error"
 
-    async def _test_relay_connection(self, url: str) -> dict:
+    async def _test_relay_connection(self, url: str) -> dict[str, Any]:
         """Test if a relay can be connected to using websocat."""
 
         url = url.rstrip("/")
@@ -1520,7 +1538,7 @@ Privacy shield is active.""",
                 stderr=asyncio.subprocess.PIPE,
             )
             try:
-                await asyncio.wait_for(proc.communicate(input=b"", timeout=5), timeout=5)
+                await asyncio.wait_for(proc.communicate(input=b""), timeout=5)
             except TimeoutError:
                 proc.kill()
                 return {"success": True}
@@ -1532,9 +1550,9 @@ Privacy shield is active.""",
         except Exception as e:
             return {"success": False, "error": str(e)}
 
-    def _get_relays_json(self) -> list[dict]:
+    def _get_relays_json(self) -> list[dict[str, Any]]:
         """Get relays status as JSON."""
-        result = []
+        result: list[dict[str, Any]] = []
 
         # Get status from relay manager if available
         if self._relay_manager:
@@ -1565,7 +1583,7 @@ Privacy shield is active.""",
             for url, status in self.relays.items()
         ]
 
-    def _get_cron_jobs_json(self) -> list[dict]:
+    def _get_cron_jobs_json(self) -> list[dict[str, Any]]:
         """Get cron jobs as JSON."""
         return [
             {
@@ -1580,11 +1598,11 @@ Privacy shield is active.""",
             for job in self.cron_jobs
         ]
 
-    def run(self):
+    def run(self) -> None:
         """Run the web server."""
         from dumclaw.network.client_relay import start_client_relay, stop_client_relay
 
-        async def start_relays():
+        async def start_relays() -> None:
             try:
                 self.log("INFO", "Starting relay manager...")
                 self._relay_manager = await start_client_relay()
@@ -1627,11 +1645,11 @@ Privacy shield is active.""",
             self.log("INFO", "Web UI stopped")
 
 
-def start_web(host: str = "localhost", port: int = 8080, agent=None):
+def start_web(host: str = "localhost", port: int = 8080, agent: Any = None) -> None:
     """Start the web UI server."""
     web = DumclawWeb(host=host, port=port)
     if agent:
-        web.set_agent(agent)
+        web.set_agent(agent)  # type: ignore[attr-defined]
     web.run()
 
 

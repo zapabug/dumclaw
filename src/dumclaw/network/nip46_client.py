@@ -13,6 +13,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, cast
 
 from nostr_sdk import (
     Event,
@@ -31,7 +32,7 @@ NIP46_RELAYS = ["wss://relay.damus.io", "wss://relay.primal.net", "wss://nip17.c
 CLIENT_KEYS_FILE = Path.home() / ".dumclaw" / "client_keys.json"
 
 
-def parse_bunker_uri(uri: str) -> dict | None:
+def parse_bunker_uri(uri: str) -> dict[str, Any] | None:
     """
     Parse a bunker URI into components.
 
@@ -57,7 +58,7 @@ def parse_bunker_uri(uri: str) -> dict | None:
         pubkey_part, query_part = uri.split("?", 1)
         pubkey = pubkey_part.strip("/")
 
-        params = {}
+        params: dict[str, Any] = {"relays": []}
         for pair in query_part.split("&"):
             if "=" in pair:
                 key, value = pair.split("=", 1)
@@ -65,9 +66,11 @@ def parse_bunker_uri(uri: str) -> dict | None:
                 value = value.strip()
 
                 if key == "relay":
-                    if "relays" not in params:
-                        params["relays"] = []
-                    params["relays"].append(value)
+                    relays_list = params.get("relays", [])
+                    if not isinstance(relays_list, list):
+                        relays_list = []
+                    relays_list.append(value)
+                    params["relays"] = relays_list
                 elif key in ("secret", "name"):
                     params[key] = value
 
@@ -106,9 +109,9 @@ class Nip46Client:
         self._connected = False
         self._user_pubkey: str | None = None
         self._encryption_key: str | None = None
-        self._pending_requests: dict[str, asyncio.Future] = {}
-        self._ws = None
-        self._relay_url = None
+        self._pending_requests: dict[str, asyncio.Future[Any]] = {}
+        self._ws: Any = None
+        self._relay_url: str | None = None
 
     async def connect(self, passphrase: str | None = None) -> bool:
         """
@@ -116,7 +119,7 @@ class Nip46Client:
         """
         import websockets
 
-        async def try_relay(relay: str):
+        async def try_relay(relay: str) -> Any:
             """Try to connect via a single relay. Returns ws on success, None on failure."""
             try:
                 relay_url = relay.rstrip("/")
@@ -148,12 +151,10 @@ class Nip46Client:
                     json.dumps(request),
                     Nip44Version.V2,
                 )
-                ev = (
-                    EventBuilder(Kind(NIP46_KIND), encrypted)
-                    .tags([Tag.parse(["p", self.bunker_pubkey.to_hex()])])
-                    .build(self.temp_pubkey)
-                    .sign_with_keys(self.local_keys)
-                )
+                ev = EventBuilder(Kind(NIP46_KIND), encrypted)
+                cast(Any, ev).tags([Tag.parse(["p", self.bunker_pubkey.to_hex()])])
+                ev = cast(Any, ev).build(self.temp_pubkey)
+                ev = cast(Any, ev).sign_with_keys(self.local_keys)
                 await ws.send(json.dumps(["EVENT", json.loads(ev.as_json())]))
 
                 for _ in range(8):
@@ -223,7 +224,7 @@ class Nip46Client:
         """Check if string is valid 64-char hex."""
         return bool(s and len(s) == 64 and all(c in "0123456789abcdef" for c in s.lower()))
 
-    async def _send_request(self, method: str, params: list) -> NIP46Response:
+    async def _send_request(self, method: str, params: list[Any]) -> NIP46Response:
         """Send a NIP-46 request and wait for response over WebSocket."""
         if not self._connected or not self._ws:
             return NIP46Response(id="", result=None, error="Not connected")
@@ -241,8 +242,9 @@ class Nip46Client:
 
         # Create and sign event WITH p-tag per NIP-46 spec
         builder = EventBuilder(Kind(NIP46_KIND), encrypted)
-        builder = builder.tags([Tag.parse(["p", self.bunker_pubkey.to_hex()])])
-        event = builder.build(self.temp_pubkey).sign_with_keys(self.local_keys)
+        cast(Any, builder).tags([Tag.parse(["p", self.bunker_pubkey.to_hex()])])
+        event = cast(Any, builder).build(self.temp_pubkey)
+        event = cast(Any, event).sign_with_keys(self.local_keys)
         event_json = json.loads(event.as_json())
 
         # Subscribe to response - use recent time window to catch bunker response
@@ -360,7 +362,7 @@ class Nip46Client:
             if signed:
                 # Publish the signed event
                 signed_event = Event.from_json(signed)
-                await self.client.send_event(signed_event)
+                await cast(Any, self).client.send_event(signed_event)
                 return True
 
             return False
@@ -417,7 +419,7 @@ class Nip46Client:
         except Exception as e:
             return False, f"Bunker request failed: {e}"
 
-    async def disconnect(self):
+    async def disconnect(self) -> None:
         """Disconnect from relays."""
         if self._ws:
             await self._ws.close()
@@ -527,14 +529,14 @@ async def connect_to_bunker(
     connected = await client.connect(send_secret)
     if not connected:
         print("Failed to connect to bunker")
-        await client.disconnect()
+        await cast(Any, client).disconnect()
         return None
 
     # Get user's actual public key
     user_pubkey = await client.get_public_key()
     if not user_pubkey:
         print("Failed to get user public key from bunker")
-        await client.disconnect()
+        await cast(Any, client).disconnect()
         return None
 
     print(f"Connected to bunker. User pubkey: {user_pubkey[:16]}...")

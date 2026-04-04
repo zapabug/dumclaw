@@ -6,7 +6,7 @@ import json
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 from .base import BaseSkill, SkillResult, SkillScope
 
@@ -17,26 +17,26 @@ if TYPE_CHECKING:
 TASKS_FILE = Path.home() / ".dumclaw" / "tasks.json"
 
 
-def _ensure_tasks_dir():
+def _ensure_tasks_dir() -> None:
     TASKS_FILE.parent.mkdir(parents=True, exist_ok=True)
     if not TASKS_FILE.exists():
         TASKS_FILE.write_text("[]", encoding="utf-8")
 
 
-def _load_tasks() -> list[dict]:
+def _load_tasks() -> list[dict[str, Any]]:
     _ensure_tasks_dir()
     try:
-        return json.loads(TASKS_FILE.read_text(encoding="utf-8"))
+        return cast(list[dict[str, Any]], json.loads(TASKS_FILE.read_text(encoding="utf-8")))
     except json.JSONDecodeError:
         return []
 
 
-def _save_tasks(tasks: list[dict]):
+def _save_tasks(tasks: list[dict[str, Any]]) -> None:
     _ensure_tasks_dir()
     TASKS_FILE.write_text(json.dumps(tasks, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
-def _format_task(t: dict) -> str:
+def _format_task(t: dict[str, Any]) -> str:
     icon = {"todo": "[ ]", "done": "[x]"}.get(t.get("status", "todo"), "[?]")
     title = t.get("title", "")
     task_id = t.get("id", "?")
@@ -58,7 +58,7 @@ class TasksListSkill(BaseSkill):
     def scope(self) -> SkillScope:
         return SkillScope(modes={"dum", "agent", "pro"}, category="tasks")
 
-    async def execute(self, status: str = "todo", **kwargs) -> SkillResult:
+    async def execute(self, status: str = "todo", **kwargs: Any) -> SkillResult:
         try:
             tasks = _load_tasks()
             if status != "all":
@@ -86,8 +86,8 @@ class TasksAddSkill(BaseSkill):
     def scope(self) -> SkillScope:
         return SkillScope(modes={"dum", "agent", "pro"}, category="tasks")
 
-    async def execute(
-        self, title: str, due: str = "", priority: str = "medium", **kwargs
+    async def execute(  # type: ignore[override]
+        self, title: str, due: str = "", priority: str = "medium", **kwargs: Any
     ) -> SkillResult:
         if not title:
             return SkillResult(success=False, message="Title is required")
@@ -123,7 +123,7 @@ class TasksDoneSkill(BaseSkill):
     def scope(self) -> SkillScope:
         return SkillScope(modes={"dum", "agent", "pro"}, category="tasks")
 
-    async def execute(self, task_id: str, **kwargs) -> SkillResult:
+    async def execute(self, task_id: str, **kwargs: Any) -> SkillResult:  # type: ignore[override]
         if not task_id:
             return SkillResult(success=False, message="Task ID is required")
 
@@ -159,7 +159,7 @@ class TasksDeleteSkill(BaseSkill):
     def scope(self) -> SkillScope:
         return SkillScope(modes={"dum", "agent", "pro"}, category="tasks")
 
-    async def execute(self, task_id: str, **kwargs) -> SkillResult:
+    async def execute(self, task_id: str, **kwargs: Any) -> SkillResult:  # type: ignore[override]
         if not task_id:
             return SkillResult(success=False, message="Task ID is required")
 

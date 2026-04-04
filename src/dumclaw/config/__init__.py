@@ -102,7 +102,7 @@ class Config:
     data: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
-    def load(cls, config_path: str | None = None) -> "Config":
+    def load(cls, config_path: str | None = None) -> Config:
         """Load configuration from file or create default."""
         if config_path:
             path = Path(config_path)
