@@ -28,7 +28,7 @@ from nostr_sdk import (
 )
 
 NIP46_KIND = 24133
-NIP46_RELAYS = ["wss://relay.damus.io", "wss://relay.primal.net", "wss://nip17.com"]
+NIP46_RELAYS = ["wss://relay.nip46.com", "wss://relay.primal.net", "wss://relay.damus.io"]
 CLIENT_KEYS_FILE = Path.home() / ".dumclaw" / "client_keys.json"
 
 
