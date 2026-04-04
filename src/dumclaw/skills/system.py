@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import platform
 import shutil
 from dataclasses import dataclass
+from typing import Any
 
 from .base import BaseSkill, SkillResult, SkillScope
 
@@ -30,9 +32,9 @@ def get_system_status() -> SystemStatus:
     hostname = platform.node()
     system = platform.system()
 
-    cpu_count = platform.os.cpu_count() or 4
+    cpu_count = os.cpu_count() or 4
     try:
-        load = platform.os.getloadavg()
+        load = os.getloadavg()
         cpu_load = f"{load[0]:.1f}/{load[1]:.1f}/{load[2]:.1f}"
     except OSError:
         cpu_load = "N/A"
@@ -46,7 +48,7 @@ def get_system_status() -> SystemStatus:
         mem = psutil.virtual_memory()
         ram_total_mb = round(mem.total / (1024**2))
         ram_used_mb = round(mem.used / (1024**2))
-        ram_percent = mem.percent
+        ram_percent = int(mem.percent)
     except ImportError:
         pass
 
@@ -121,7 +123,7 @@ class SystemStatusSkill(BaseSkill):
     def scope(self) -> SkillScope:
         return SkillScope(modes={"dum", "agent", "pro"}, category="system")
 
-    async def execute(self, **kwargs) -> SkillResult:
+    async def execute(self, **kwargs: Any) -> SkillResult:
         try:
             status = get_system_status()
             output = (

@@ -13,9 +13,9 @@ except ImportError:
 
 def cosine_similarity(a: list[float], b: list[float]) -> float:
     if HAS_NUMPY:
-        a = np.array(a)
-        b = np.array(b)
-        return float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b)))
+        a_arr = np.array(a)
+        b_arr = np.array(b)
+        return float(np.dot(a_arr, b_arr) / (np.linalg.norm(a_arr) * np.linalg.norm(b_arr)))
     dot_product = sum(x * y for x, y in zip(a, b, strict=True))
     magnitude_a = sum(x * x for x in a) ** 0.5
     magnitude_b = sum(x * x for x in b) ** 0.5
@@ -61,8 +61,7 @@ class MemoryDatabase:
     def add_interaction(self, role: str, content: str) -> int:
         with sqlite3.connect(self.db_path) as conn:
             cursor = conn.execute(
-                "INSERT INTO interactions (role, content) VALUES (?, ?)",
-                (role, content)
+                "INSERT INTO interactions (role, content) VALUES (?, ?)", (role, content)
             )
             return cursor.lastrowid or 0
 
@@ -70,15 +69,12 @@ class MemoryDatabase:
         with sqlite3.connect(self.db_path) as conn:
             conn.execute(
                 "INSERT INTO embeddings (content_id, vector, model) VALUES (?, ?, ?)",
-                (content_id, vector, model)
+                (content_id, vector, model),
             )
 
     def add_wisdom(self, fact: str, source_id: int | None = None) -> None:
         with sqlite3.connect(self.db_path) as conn:
-            conn.execute(
-                "INSERT INTO wisdom (fact, source_id) VALUES (?, ?)",
-                (fact, source_id)
-            )
+            conn.execute("INSERT INTO wisdom (fact, source_id) VALUES (?, ?)", (fact, source_id))
 
     def search(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
         with sqlite3.connect(self.db_path) as conn:
@@ -91,7 +87,7 @@ class MemoryDatabase:
                 ORDER BY timestamp DESC
                 LIMIT ?
                 """,
-                (f"%{query}%", limit)
+                (f"%{query}%", limit),
             )
             return [dict(row) for row in cursor.fetchall()]
 
@@ -103,7 +99,7 @@ class MemoryDatabase:
                 SELECT fact, extracted_at FROM wisdom
                 ORDER BY extracted_at DESC LIMIT ?
                 """,
-                (limit,)
+                (limit,),
             )
             return [dict(row) for row in cursor.fetchall()]
 
@@ -126,8 +122,7 @@ class MemoryDatabase:
         with sqlite3.connect(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.execute(
-                "SELECT id, role, content, timestamp FROM interactions WHERE id = ?",
-                (content_id,)
+                "SELECT id, role, content, timestamp FROM interactions WHERE id = ?", (content_id,)
             )
             row = cursor.fetchone()
             return dict(row) if row else None
@@ -147,13 +142,15 @@ class MemoryDatabase:
         for row in rows:
             stored_vector = pickle.loads(row["vector"])
             similarity = cosine_similarity(query_vector, stored_vector)
-            results.append({
-                "id": row["content_id"],
-                "role": row["role"],
-                "content": "",  # Encrypted - let caller decrypt
-                "timestamp": row["timestamp"],
-                "similarity": similarity,
-            })
+            results.append(
+                {
+                    "id": row["content_id"],
+                    "role": row["role"],
+                    "content": "",  # Encrypted - let caller decrypt
+                    "timestamp": row["timestamp"],
+                    "similarity": similarity,
+                }
+            )
 
         results.sort(key=lambda x: x["similarity"], reverse=True)
         return results[:limit]
