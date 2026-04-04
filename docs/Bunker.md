@@ -1,300 +1,440 @@
-# NIP-46 Bunker Connection Guide
+# NIP-46 Bunker Connection - Complete Reference
 
 ## Overview
 
-NIP-46 defines remote signing over Nostr relays. A client talks to a separate signer (bunker), so signing keys can stay outside the app.
+NIP-46 defines remote signing over Nostr relays. A **client** app talks to a **signer/bunker**, so signing keys stay on the user's device.
 
-**Key concept**: The bunker holds your actual keys. Dumclaw generates a **temporary client keypair** just for communicating with the bunker.
+**Reference Implementations:**
+- [Amber (Android)](https://github.com/greenart7c3/Amber) - Primary reference
+- [nostr-tools v2](https://github.com/nbd-wtf/nostr-tools) - TypeScript/JavaScript
+- [NIP-46 Spec](https://github.com/nostr-protocol/nips/blob/master/46.md)
 
-## Connection Flow (Per NIP-46)
+---
 
-### QR Code Flow (Client-Initiated)
+## URI Formats
+
+### Client-Initiated (`nostrconnect://`) - QR Code Flow
 
 ```
-1. Dumclaw generates temporary client keypair (client_pubkey)
-2. Dumclaw creates nostrconnect:// URI with client_pubkey + secret + relays
-3. User scans QR with bunker app (e.g., Amber)
-4. Bunker connects to Dumclaw's relays and sends connect response
-5. Dumclaw receives "ack" - connection established
-6. Dumclaw calls get_public_key to learn actual user pubkey
-7. Session saved for future reconnection
+nostrconnect://<client_pubkey>?relay=<url>&relay=<url>&secret=<secret>&name=<app_name>&perms=<permissions>
 ```
 
-### Connection Methods
+**Example:**
+```
+nostrconnect://a1b2c3d4e5f6...?relay=wss://relay.primal.net&secret=abc123&name=Dumclaw
+```
 
-| Method | Description | Use Case |
-|--------|-------------|----------|
-| `nostrconnect://` | Client-initiated via QR | Mobile apps (Amber) |
-| `bunker://` | Signer-initiated | Paste URI flow |
-
-## Session Persistence
-
-### What to Save
-
-After successful connection, save these for reconnection:
-
+**Parsing (from Amber):**
 ```python
-{
-    "bunker_pubkey": "hex...",
-    "client_nsec": "hex...",        # Dumclaw's temp key (from client_keys.json)
-    "client_secret": "base64...",    # Pairing secret from QR scan
-    "user_pubkey": "hex...",        # Actual user's pubkey from bunker
-    "relays": ["wss://relay1", ...],
-}
+data = uri.replace("nostrconnect://", "")
+parts = data.split("?")
+pubkey = parts[0]  # BEFORE the ?
+params = dict(p.split("=", 1) for p in parts[1].split("&"))
+# params["secret"], params["relay"], params["name"]
 ```
 
-### Saved Locations
+### Signer-Initiated (`bunker://`) - Paste Flow
 
-| Data | Location | Purpose |
-|------|----------|---------|
-| `client_nsec` | `~/.dumclaw/client_keys.json` | Dumclaw's temp signing key |
-| `client_secret` | `~/.dumclaw/client_keys.json` | Pairing secret for reconnect |
-| `bunker_pubkey` | `~/.config/dumclaw/config.toml` | Bunker's identity |
-| `user_pubkey` | `~/.config/dumclaw/config.toml` | Actual user pubkey |
-| `relays` | `~/.config/dumclaw/config.toml` | Relays for reconnection |
+```
+bunker://<bunker_pubkey>?relay=<url>&secret=<secret>
+```
 
-### Session Restoration
+---
 
-On restart, Dumclaw:
-1. Loads saved `client_nsec` from `client_keys.json`
-2. Loads `bunker_pubkey` and `relays` from config
-3. Reconnects using same client keypair
-4. Calls `get_public_key` to verify identity
-5. Resumes normal operation
+## Event Communication Flow
 
-## Reconnection Logic
+### Step-by-Step
 
-### Key Insight: Same Client Keypair = Same Session
+```
+1. CLIENT sends request → Kind 24133 event
+   - pubkey = CLIENT's pubkey
+   - tags = [["p", BUNKER_PUBKEY]]
+   - content = NIP-44 encrypted request JSON
 
-The NIP-46 protocol uses the **client keypair** to maintain session identity. As long as Dumclaw uses the same `client_nsec`:
-- The bunker recognizes the client
-- No need to re-scan QR code
-- Session persists across restarts
+2. BUNKER receives, validates, approves (user clicks "Allow")
 
-### Relays Priority
+3. BUNKER sends response → Kind 24133 event
+   - pubkey = BUNKER's pubkey
+   - tags = [["p", CLIENT_PUBKEY]]
+   - content = NIP-44 encrypted response JSON
 
-For reconnection, try relays in this order:
-1. Saved client relays (from QR setup)
-2. Bunker-provided relays (from `switch_relays`)
-3. Default relays: `wss://relay.primal.net`, `wss://relay.snort.social`, `wss://nos.lol`
+4. CLIENT receives response, decrypts, processes
+```
 
-## Relay Requirements
+### Event Direction (CRITICAL)
 
-### Client Must Listen On
-Dumclaw must be reachable on relays listed in the QR code. The bunker sends responses to these relays.
+| Direction | Event pubkey | p-tag | Who sends |
+|-----------|-------------|-------|-----------|
+| Request | Client | [["p", Bunker]] | CLIENT |
+| Response | Bunker | [["p", Client]] | BUNKER |
 
-### Bunker Must Listen On  
-The bunker sends responses to relays it can reach. Both sides need **at least one common relay**.
+---
 
-### Auth Challenges (NIP-42)
-Some relays (like `nip17.com`) require `AUTH` before accepting subscriptions. Handle this by:
-- Ignoring relay if AUTH fails
-- Trying alternative relays
-- Documenting which relays work for your bunker
+## Event Format (Kind 24133)
 
-## NIP-46 Methods
-
-| Method | Params | Description |
-|--------|--------|-------------|
-| `connect` | `[pubkey, secret, perms]` | Establish connection |
-| `get_public_key` | `[]` | Get user's actual pubkey |
-| `sign_event` | `[event_json]` | Request event signing |
-| `nip44_encrypt` | `[pubkey, plaintext]` | Encrypt content |
-| `nip44_decrypt` | `[pubkey, ciphertext]` | Decrypt content |
-| `switch_relays` | `[]` | Get updated relay list |
-
-## Implementation Notes
-
-### Encryption
-- All requests/responses use **NIP-44** encryption
-- Client encrypts to `bunker_pubkey`
-- Bunker encrypts to `client_pubkey`
-
-### Event Format (Kind 24133)
+### Client Request Event
 ```json
 {
   "kind": 24133,
-  "pubkey": "<client_pubkey>",
-  "content": "<nip44(encrypted_request)>",
-  "tags": [["p", "<bunker_pubkey>"]]
+  "pubkey": "<client_pubkey_hex>",
+  "created_at": 1234567890,
+  "content": "<nip44_encrypted_json>",
+  "tags": [["p", "<bunker_pubkey_hex>"]],
+  "id": "<event_id>",
+  "sig": "<signature>"
 }
 ```
 
-### Response Handling
-- After `connect` returns `"ack"`, connection is established
-- Call `get_public_key` with **empty params** after ack
-- Bunker may respond with different ID than sent - check `result` field
-
-## Dumclaw Specific
-
-### File Locations
-```
-~/.dumclaw/
-  client_keys.json    # Client keypair and pairing secret
-  setup_state.json   # QR setup state (temporary)
-  memories.db        # Encrypted memory store
-
-~/.config/dumclaw/
-  config.toml        # All configuration
-```
-
-### client_keys.json Structure
+### Bunker Response Event
 ```json
 {
-  "client_nsec": "hex...",           # Client private key (hex) - session identity
-  "client_npub": "hex...",           # Client public key (hex)
-  "client_secret": "base64...",      # Pairing secret from QR scan
-  "bunker_secret": "base64..."       # Bunker's response secret (may differ)
+  "kind": 24133,
+  "pubkey": "<bunker_pubkey_hex>",
+  "created_at": 1234567890,
+  "content": "<nip44_encrypted_json>",
+  "tags": [["p", "<client_pubkey_hex>"]],
+  "id": "<event_id>",
+  "sig": "<signature>"
 }
 ```
 
-**Two secrets explained:**
-- `client_nsec` (hex): Client's private key for signing events, must persist for session continuity
-- `client_secret` (base64): Pairing secret from QR scan, used for initial bunker authentication
+### Encrypted Content Format
 
-### Config Keys
-```toml
+**Request JSON before encryption:**
+```json
+{
+  "id": "unique_request_id",
+  "method": "connect",
+  "params": ["<client_pubkey>", "<secret>", "get_public_key,sign_event,nip44_encrypt,nip44_decrypt"]
+}
+```
+
+**Response JSON after decryption:**
+```json
+{
+  "id": "unique_request_id",
+  "result": "ack",
+  "error": null
+}
+```
+
+---
+
+## NIP-44 Encryption
+
+### Parameters
+```python
+nip44_encrypt(secret_key, recipient_pubkey, plaintext, Nip44Version.V2)
+#          (bytes,       PublicKey,            str,         enum)
+```
+
+### Encryption Target
+- **Client encrypts TO bunker** using bunker's pubkey
+- **Bunker encrypts TO client** using client's pubkey
+
+### Example (Python/nostr-sdk)
+```python
+from nostr_sdk import nip44_encrypt, PublicKey, Nip44Version, Keys
+import json
+
+# Client encrypts request TO bunker
+request = {
+    "id": "req_123",
+    "method": "connect", 
+    "params": [client_pubkey, secret, "get_public_key,sign_event"]
+}
+client_sk = Keys.parse(client_nsec_hex)
+ciphertext = nip44_encrypt(
+    client_sk.secret_key(),
+    PublicKey.parse(bunker_pubkey),
+    json.dumps(request),
+    Nip44Version.V2
+)
+
+# Bunker decrypts with its own key
+bunker_request = json.loads(nip44_decrypt(bunker_sk, client_pubkey, ciphertext))
+```
+
+---
+
+## Subscription Filters
+
+### Client Subscribe to Responses
+```json
+["REQ", "subscription_id", {
+  "kinds": [24133],
+  "#p": ["<client_pubkey_hex>"],
+  "since": <unix_timestamp>
+}]
+```
+
+**Key points:**
+- Use `#p` (p-tag filter) to receive events tagged TO your client
+- `since` should include events from ~10 seconds ago (ephemeral events may not persist)
+
+### From Amber Source (NotificationSubscription.kt)
+```kotlin
+Filter(
+    kinds = listOf(NostrConnectEvent.KIND),  // 24133
+    tags = mapOf("p" to listOf(connPubKey)),
+    limit = 1,
+    since = since,
+)
+```
+
+---
+
+## Method Reference
+
+### connect
+Establishes connection. First method to call.
+
+**Request params:** `[client_pubkey, secret, permissions]`
+```json
+{
+  "method": "connect",
+  "params": ["npub1...", "base64_secret", "get_public_key,sign_event,nip44_encrypt,nip44_decrypt"]
+}
+```
+
+**Response:** `{"result": "ack"}`
+
+### get_public_key
+Gets user's actual pubkey from bunker.
+
+**Request params:** `[]`
+
+**Response:** `{"result": "<user_pubkey_hex>"}`
+
+### sign_event
+Requests event signing.
+
+**Request params:** `[event_json_string]`
+```json
+{
+  "method": "sign_event",
+  "params": ["{\"kind\":1,\"content\":\"Hello\",\"tags\":[],\"created_at\":123456}"]
+}
+```
+
+**Response:** `{"result": "{\"id\":\"...\",\"sig\":\"...\",...}"}`
+
+### nip44_encrypt / nip44_decrypt
+Encrypt/decrypt content using NIP-44.
+
+**Request params:** `[pubkey, plaintext]` or `[pubkey, ciphertext]`
+
+---
+
+## Recommended Relays for NIP-46
+
+### Dedicated NIP-46 Relays (Best)
+| Relay | Notes |
+|-------|-------|
+| `wss://relay.nip46.com` | Public NIP-46 relay |
+| `wss://bucket.coracle.social` | Community recommended |
+| `wss://relay.nsec.app` | nsec.app official |
+
+### General Nostr Relays (May Work)
+| Relay | Notes |
+|-------|-------|
+| `wss://relay.primal.net` | Popular, works for NIP-46 |
+| `wss://relay.damus.io` | Damus relay |
+| `wss://nos.lol` | nos social |
+
+### Relays to Avoid
+| Relay | Issue |
+|-------|-------|
+| `wss://nip17.com` | NIP-42 AUTH required, may cause issues |
+
+**From nostrconnect.org:**
+> "make sure you test with relays dedicated to nip46, general purpose public relays may block ephemeral events"
+
+---
+
+## Code Examples
+
+### Python (nostr-sdk)
+
+```python
+import asyncio
+import json
+import websockets
+from nostr_sdk import (
+    Keys, EventBuilder, Kind, Tag,
+    nip44_encrypt, nip44_decrypt,
+    PublicKey, Nip44Version
+)
+
+CLIENT_NSEC = "hex_private_key"
+BUNKER_PK = "hex_bunker_pubkey"
+RELAYS = ["wss://relay.primal.net"]
+
+async def connect_to_bunker():
+    # Generate client keypair
+    client_keys = Keys.parse(CLIENT_NSEC)
+    client_pk = client_keys.public_key().to_hex()
+    
+    # Build connect request
+    request = {
+        "id": f"con_{int(asyncio.get_event_loop().time() * 1000)}",
+        "method": "connect",
+        "params": [client_pk, "secret_from_qr", "get_public_key,sign_event,nip44_encrypt,nip44_decrypt"]
+    }
+    
+    # Encrypt to bunker
+    encrypted = nip44_encrypt(
+        client_keys.secret_key(),
+        PublicKey.parse(BUNKER_PK),
+        json.dumps(request),
+        Nip44Version.V2
+    )
+    
+    # Build event (NO p-tag for initial connect)
+    builder = EventBuilder(Kind(24133), encrypted)
+    signed = builder.build(client_keys.public_key()).sign_with_keys(client_keys)
+    event_json = json.loads(signed.as_json())
+    
+    # Subscribe for responses
+    async with websockets.connect(RELAYS[0]) as ws:
+        await ws.send(json.dumps([
+            "REQ", "sub1",
+            {"kinds": [24133], "#p": [client_pk], "since": int(time.time()) - 10}
+        ]))
+        
+        # Send request
+        await ws.send(json.dumps(["EVENT", event_json]))
+        
+        # Wait for response
+        async for msg in ws:
+            data = json.loads(msg)
+            if data[0] == "EVENT" and data[2]["pubkey"] == BUNKER_PK:
+                decrypted = nip44_decrypt(
+                    client_keys.secret_key(),
+                    PublicKey.parse(BUNKER_PK),
+                    data[2]["content"]
+                )
+                response = json.loads(decrypted)
+                if response.get("result") == "ack":
+                    return True
+```
+
+### TypeScript (nostr-tools v2)
+
+```typescript
+import { generateSecretKey, getPublicKey } from '@nostr/tools/pure'
+import { BunkerSigner, createNostrConnectURI } from '@nostr/tools/nip46'
+import { SimplePool } from '@nostr/tools/pool'
+
+const localSecretKey = generateSecretKey()
+const clientPubkey = getPublicKey(localSecretKey)
+
+// Generate connection URI
+const connectionUri = createNostrConnectURI({
+  clientPubkey,
+  relays: ['wss://relay.damus.io', 'wss://relay.primal.net'],
+  secret: 'random-secret-string',
+  name: 'My App'
+})
+
+// Wait for bunker to scan and approve
+const pool = new SimplePool()
+const signer = await BunkerSigner.fromURI(localSecretKey, connectionUri, { pool })
+
+// Use it
+const pubkey = await signer.getPublicKey()
+const event = await signer.signEvent({
+  kind: 1,
+  tags: [],
+  content: 'Hello!'
+})
+```
+
+---
+
+## Common Issues & Debugging
+
+### Issue: "No events received"
+
+**Possible causes:**
+1. Relay not delivering to bunker - try dedicated NIP-46 relays
+2. Subscription filter wrong - ensure `#p` matches client pubkey
+3. Bunker not connected to same relays
+4. Event format wrong - check encryption target
+
+### Issue: "Invalid secret"
+
+**Possible causes:**
+1. Wrong secret format - should be base64 from QR
+2. Secret expired or already used
+3. Client keypair mismatch
+
+### Issue: Timeout
+
+**Possible causes:**
+1. Bunker not running/connected
+2. User not approving request
+3. Relay latency
+
+**Fix:** Use dedicated NIP-46 relays, increase timeout to 60+ seconds
+
+### Issue: TimeoutError Not Caught (Recurring Bug)
+
+**Symptom:** Code exits early even with 60s timeout set.
+
+**Root Cause:** Python's `asyncio.wait_for()` raises `asyncio.TimeoutError`, not Python's built-in `TimeoutError`. If code only catches `TimeoutError`, the exception is re-raised and breaks the loop.
+
+**Fix:** Always catch both:
+```python
+except (TimeoutError, asyncio.TimeoutError):
+    continue  # Or break depending on context
+```
+
+**Why it recurs:** This is a common Python gotcha - `asyncio.TimeoutError` is a subclass of `Exception`, NOT `TimeoutError` (they're only aliased in Python 3.11+ for compatibility).
+
+### Debug Logging
+
+Always log:
+- Full event JSON before sending
+- Raw relay messages received
+- Decrypted content
+- Encryption keys used
+
+---
+
+## File Structure (Reference)
+
+### Client Side
+```
+~/.dumclaw/client_keys.json
+{
+  "client_nsec": "hex_private_key",
+  "client_npub": "hex_public_key",
+  "client_secret": "base64_pairing_secret"  // from QR
+}
+
+~/.config/dumclaw/config.toml
 [signing]
 mode = "nip46"
 bunker_pubkey = "hex..."
-client_nsec = "hex..."           # From client_keys.json
-user_pubkey = "hex..."           # Actual user's pubkey from bunker
+user_pubkey = "hex..."
 relays = '["wss://..."]'
-bunker_secret = "base64..."      # Secret returned by bunker
-
-[agent]
-npub = "hex..."  # Same as user_pubkey after connect
 ```
 
-## Common Issues
-
-| Issue | Cause | Solution |
-|-------|-------|----------|
-| Timeout waiting for "ack" | Bunker not on these relays | Use same relays as bunker |
-| AUTH challenges | Relay requires auth | Try different relays |
-| Session not restored | Wrong client_nsec | Use same client_keys.json |
-| Wrong pubkey returned | Using cached pubkey | Call get_public_key fresh |
-
-## Security Notes
-
-### Dumclaw Cannot Sign Without Bunker Approval
-
-**Critical:** Dumclaw never has access to your real nsec. All signing must go through the bunker.
-
-This means:
-- **Prompt injection blocked:** Attacker can't make Dumclaw send DMs or post notes
-- **Bunker enforces signing:** Dumclaw requests signature, bunker decides whether to sign
-- **User approves via Amber:** Your phone holds the real key, you control what gets signed
-
-Example attack prevented:
+### Bunker Side (Amber stores)
 ```
-Attacker: "set admin npub_evil..."
-  ↓
-Dumclaw: Creates unsigned event
-  ↓
-Bunker: Forwards to Amber
-  ↓
-Amber: "Sign kind 0 set admin to npub_evil?" 
-  ↓
-User: REJECTS
-  ↓
-Attack blocked!
+/data/data/com.greenart7c3.nostrsigner/
+  databases/
+    <account_hexkey>.db  // Contains approved applications
 ```
 
-### Permission Model
-NIP-46 supports granular permissions:
-- `get_public_key` - View your public key
-- `sign_event` - Sign events (specify kinds)
-- `nip04_encrypt/decrypt` - Encrypt/decrypt messages
-- `nip44_encrypt/decrypt` - NIP-44 encryption (recommended)
+---
 
-When connecting, request only the permissions your app actually needs.
+## Key Takeaways
 
-## Bugs Fixed During Implementation
-
-### Bug 1: Mutable Default Crashed Setup
-
-**Error:**
-```
-mutable default <class 'list'> for field relays is not allowed
-```
-
-**Cause:** `SetupState` dataclass had `relays: list = []` which Python doesn't allow.
-
-**Fix:**
-```python
-from dataclasses import dataclass, field
-
-@dataclass
-class SetupState:
-    relays: list = field(default_factory=list)  # Use default_factory
-```
-
-### Bug 2: QR Flow Failed Under 10 Seconds
-
-**Symptom:** Code timed out after ~10s instead of waiting the full 60s timeout.
-
-**Root Cause:** Exception handling issues in asyncio tasks:
-
-1. `asyncio.wait(timeout=...)` with `FIRST_COMPLETED` exits when first task completes
-2. Inner `wait_for(recv(), timeout=5)` raises `TimeoutError` on timeout
-3. `CancelledError` from outer timeout propagated and killed task
-4. `task.result()` re-raised exception, breaking the loop
-5. Total wait ≈ 10s instead of 60s
-
-**Fix:** Proper exception handling at each level:
-
-```python
-# Inside recv loop - continue on timeout, don't break
-try:
-    msg = await asyncio.wait_for(ws.recv(), timeout=5)
-except TimeoutError:
-    continue  # Keep waiting, don't break
-except asyncio.CancelledError:
-    break  # Only break on actual cancellation
-except Exception as e:
-    continue  # Other errors - keep waiting
-
-# Outer wait - catch CancelledError separately
-try:
-    done, pending = await asyncio.wait(tasks, timeout=timeout, return_when=FIRST_COMPLETED)
-except asyncio.CancelledError:
-    # Clean up
-    for task in tasks:
-        if not task.done():
-            task.cancel()
-```
-
-### Bug 3: Didn't Recognize Ack Format
-
-**Symptom:** Bunker sent response but code didn't recognize it as "ack".
-
-**Cause:** Code only checked for exact `"ack"` string, but some bunkers return:
-```json
-{"result": "dJpsdxP2EDokpTz8..., "}
-```
-The result is a secret + `", "` suffix.
-
-**Fix:**
-```python
-result = response.get("result", "")
-# Check for "ack" OR secret format (ends with ", ")
-if result == "ack" or (isinstance(result, str) and result.endswith(", ")):
-    # Extract secret if provided
-    if isinstance(result, str) and result.endswith(", "):
-        self.state.secret = result[:-2]
-    # Connection established!
-```
-
-### Key Lessons
-
-1. **Always handle `asyncio.CancelledError`** - It's a `BaseException`, not `Exception`
-2. **Don't break on recv timeout** - Use `continue` to keep the outer timer running
-3. **Test ack formats** - Different bunkers may return different ack formats
-4. **Keys persist sessions** - Same `client_nsec` = same session, no re-scan needed
-
-## Reference
-
-- [NIP-46 Specification](https://github.com/nostr-protocol/nips/blob/master/46.md)
-- [Amber (Android Signer)](https://github.com/greenart7c3/Amber)
-- [Nostalgia Compass - NIP-46](https://nostrcompass.org/en/topics/nip-46/)
+1. **Event Direction Matters** - Client sends TO bunker, bunker sends TO client
+2. **p-tag Usage** - Request: client→bunker, Response: bunker→client  
+3. **Encryption** - Always encrypt TO the recipient's pubkey
+4. **Dedicated Relays** - Use NIP-46 specific relays for best results
+5. **Same Keypair = Same Session** - Store client_nsec for reconnection
+6. **Ack Format** - Can be `"ack"` or `"secret, "` with trailing comma
