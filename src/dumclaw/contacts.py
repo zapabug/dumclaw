@@ -10,6 +10,7 @@ in contacts.json. DMs can only be sent to contacts in this list.
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, cast
 
 from nostr_sdk import Client, Kind, PublicKey
 
@@ -36,11 +37,11 @@ class ContactsManager:
     _contacts: dict[str, Contact] = field(default_factory=dict)
     _name_index: dict[str, str] = field(default_factory=dict)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self.contacts_file.parent.mkdir(parents=True, exist_ok=True)
         self._load_cache()
 
-    def _load_cache(self):
+    def _load_cache(self) -> None:
         """Load contacts from cache file."""
         if self.contacts_file.exists():
             try:
@@ -58,7 +59,7 @@ class ContactsManager:
             except Exception as e:
                 print(f"Error loading contacts cache: {e}")
 
-    def _save_cache(self):
+    def _save_cache(self) -> None:
         """Save contacts to cache file."""
         data = {
             pubkey: {
@@ -90,16 +91,16 @@ class ContactsManager:
 
             # Connect to relays
             client = Client()
-            for relay in relays:
+            for relay_url in relays:
                 try:
-                    await client.add_relay(relay)
+                    await client.add_relay(relay_url)
                 except Exception:
                     pass
 
             await client.connect()
 
             # Fetch Kind 3 events for admin
-            events = await client.fetch_events([[admin_pk], [Kind(3)]], None)
+            events = await cast(Any, client).fetch_events([[admin_pk], [Kind(3)]], None)
 
             contacts = []
 
@@ -107,11 +108,11 @@ class ContactsManager:
                 # Parse Kind 3 content (following NIP-02)
                 # Format: ["p", <pubkey>, <relay>, <alias>]
                 for tag in event.tags():
-                    if tag.as_vec()[0] == "p":
-                        parts = tag.as_vec()
-                        pubkey = parts[1] if len(parts) > 1 else None
-                        relay = parts[2] if len(parts) > 2 else None
-                        alias = parts[3] if len(parts) > 3 else None
+                    parts = cast(list[str], tag.as_vec())
+                    if parts and parts[0] == "p":
+                        pubkey: str | None = parts[1] if len(parts) > 1 else None
+                        relay: str | None = parts[2] if len(parts) > 2 else None
+                        alias: str | None = parts[3] if len(parts) > 3 else None
 
                         if pubkey:
                             contact = Contact(pubkey=pubkey, relay=relay, alias=alias)
@@ -193,7 +194,7 @@ class ContactsManager:
         from dumclaw.config import Config
 
         config = Config.load()
-        return config.get("security.admin_npub")
+        return cast(str | None, config.get("security.admin_npub"))
 
     def get_relays(self) -> list[str]:
         """Get relays from config."""

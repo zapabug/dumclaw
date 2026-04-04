@@ -6,7 +6,7 @@ like sending DMs, searching memories, etc.
 """
 
 import asyncio
-from typing import Any
+from typing import Any, cast
 
 from .admin import (
     AddAllowedNpubSkill,
@@ -52,7 +52,7 @@ SKILLS_REGISTRY: dict[str, BaseSkill] = {}
 _TOOL_FUNCTIONS: dict[str, Any] = {}
 
 
-def register_skill(skill: BaseSkill):
+def register_skill(skill: BaseSkill) -> None:
     """Register a skill in the global registry."""
     SKILLS_REGISTRY[skill.name] = skill
 
@@ -98,7 +98,7 @@ def get_tools_definition() -> list[dict[str, Any]]:
     return [skill.to_tool_definition() for skill in SKILLS_REGISTRY.values()]
 
 
-async def execute_skill(name: str, max_retries: int = 2, **kwargs) -> SkillResult:
+async def execute_skill(name: str, max_retries: int = 2, **kwargs: Any) -> SkillResult:
     """Execute a skill by name with retry support.
 
     Args:
@@ -160,14 +160,14 @@ async def execute_skill(name: str, max_retries: int = 2, **kwargs) -> SkillResul
     )
 
 
-def _create_tool_function(skill: BaseSkill):
+def _create_tool_function(skill: BaseSkill) -> Any:
     """Create a Python function wrapper for a skill with proper signatures."""
     import inspect
 
     skill_name = skill.name
     params = skill.get_parameters()
 
-    def tool_function(**kwargs):
+    def tool_function(**kwargs: Any) -> Any:
         """Tool function wrapper for async skill."""
         return asyncio.run(execute_skill(skill_name, **kwargs))
 
@@ -189,7 +189,7 @@ def _create_tool_function(skill: BaseSkill):
             inspect.Parameter(param_name, inspect.Parameter.KEYWORD_ONLY, annotation=annotation)
         )
 
-    tool_function.__signature__ = inspect.Signature(sig_params)
+    cast(Any, tool_function).__signature__ = inspect.Signature(sig_params)
 
     return tool_function
 
@@ -214,7 +214,7 @@ def get_tools_functions() -> list[Any]:
     return functions
 
 
-def initialize_skills():
+def initialize_skills() -> None:
     """Initialize all built-in skills."""
     register_skill(get_dm_skill())
     register_skill(get_set_admin_skill())

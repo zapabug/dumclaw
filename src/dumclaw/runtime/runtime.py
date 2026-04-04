@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
+from typing import Any
 
 import psutil
 
@@ -70,14 +71,14 @@ class RuntimeStatus:
 class RuntimeManager:
     """Manages Dumclaw runtime state and resources."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._state = RuntimeState.STOPPED
         self._model: ModelInfo | None = None
         self._start_time: float = 0
         self._conversation_count: int = 0
         self._total_requests: int = 0
         self._error_message: str = ""
-        self._observers: list[Callable] = []
+        self._observers: list[Callable[[RuntimeStatus], None]] = []
         self._resource_history: list[RuntimeResources] = []
         self._max_history: int = 60
 
@@ -102,7 +103,7 @@ class RuntimeManager:
             error_message=self._error_message,
         )
 
-    def get_status_dict(self) -> dict:
+    def get_status_dict(self) -> dict[str, Any]:
         status = self.get_status()
         return {
             "state": status.state.value,
@@ -205,11 +206,11 @@ class RuntimeManager:
         """Record a new conversation."""
         self._conversation_count += 1
 
-    def subscribe(self, callback: Callable) -> None:
+    def subscribe(self, callback: Callable[[RuntimeStatus], None]) -> None:
         """Subscribe to runtime state changes."""
         self._observers.append(callback)
 
-    def unsubscribe(self, callback: Callable) -> None:
+    def unsubscribe(self, callback: Callable[[RuntimeStatus], None]) -> None:
         """Unsubscribe from runtime state changes."""
         self._observers.remove(callback)
 
@@ -268,7 +269,7 @@ class RuntimeManager:
         """Notify all observers of state change."""
         for callback in self._observers:
             try:
-                callback(self.get_status_dict())
+                callback(self.get_status())
             except Exception:
                 pass
 

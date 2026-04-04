@@ -6,7 +6,7 @@ Shows only 3-4 relevant skills instead of full skill scope.
 """
 
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from ..config import Config
@@ -25,7 +25,7 @@ def cosine_similarity(a: list[float], b: list[float]) -> float:
 class SkillRetriever:
     """Retrieve relevant skills for user message."""
 
-    SKILL_DEFINITIONS = [
+    SKILL_DEFINITIONS: list[dict[str, Any]] = [
         {
             "name": "send_dm",
             "description": "send encrypted DM to Nostr contact",
@@ -79,7 +79,7 @@ class SkillRetriever:
             self.config = Config.load()
         return self.config
 
-    def get_skills(self, message: str) -> list[dict]:
+    def get_skills(self, message: str) -> list[dict[str, Any]]:
         """Get relevant skills for message.
 
         Returns:
@@ -99,7 +99,7 @@ class SkillRetriever:
         skills = self.get_skills(message)
         return [s["name"] for s in skills]
 
-    def get_all_skills(self) -> list[dict]:
+    def get_all_skills(self) -> list[dict[str, Any]]:
         """Get all skills with descriptions (for explicit list requests)."""
         return [
             {
@@ -114,7 +114,7 @@ class SkillRetriever:
         message_lower = message.lower().strip()
         return any(intent in message_lower for intent in self.LIST_INTENTS)
 
-    def _keyword_retrieve(self, message: str) -> list[dict]:
+    def _keyword_retrieve(self, message: str) -> list[dict[str, Any]]:
         """Keyword-based retrieval with category filtering."""
         message_lower = message.lower()
         config = self._load_config()
@@ -194,7 +194,7 @@ Rules:
 4. Each request is independent - call the tool again even if similar before
 5. NEVER pretend you performed an action - if you didn't call a tool, it didn't happen"""
 
-    def _semantic_retrieve(self, message: str) -> list[dict]:
+    def _semantic_retrieve(self, message: str) -> list[dict[str, Any]]:
         """Semantic retrieval using embeddings."""
         try:
             from ..memory import embed

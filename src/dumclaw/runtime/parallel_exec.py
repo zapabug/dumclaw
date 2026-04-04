@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -81,7 +82,7 @@ def can_parallelize(tool_calls: list[dict[str, Any]]) -> bool:
 
 async def execute_parallel(
     tool_calls: list[dict[str, Any]],
-    executor_fn,
+    executor_fn: Callable[..., Any],
     max_concurrent: int = DEFAULT_MAX_CONCURRENT,
     timeout: float = DEFAULT_TIMEOUT,
 ) -> ParallelResult:
@@ -118,7 +119,7 @@ async def execute_parallel(
 
     sem = asyncio.Semaphore(max_concurrent)
 
-    async def execute_one(task: ToolCallTask):
+    async def execute_one(task: ToolCallTask) -> None:
         async with sem:
             task.status = "running"
             start = time.monotonic()
