@@ -36,7 +36,7 @@ class MemorySearchSkill(BaseSkill):
     def get_required_params(self) -> list[str]:
         return ["query"]
 
-    async def execute(self, query: str, limit: int = 5) -> SkillResult:
+    async def execute(self, query: str, limit: int = 5) -> SkillResult:  # type: ignore[override]
         try:
             store = EncryptedMemoryStore()
             results = await store.search_memories(query, limit=limit)
@@ -96,7 +96,7 @@ class MemoryStoreSkill(BaseSkill):
     def get_required_params(self) -> list[str]:
         return ["content"]
 
-    async def execute(self, content: str, importance: str = "medium") -> SkillResult:
+    async def execute(self, content: str, importance: str = "medium") -> SkillResult:  # type: ignore[override]
         try:
             store = EncryptedMemoryStore()
             await store.store("memory", content)

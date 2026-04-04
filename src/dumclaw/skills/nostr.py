@@ -4,19 +4,18 @@ Nostr skills for Dumclaw.
 Send DMs, replies, and post public notes.
 """
 
-from typing import Any
+from pathlib import Path
+from typing import Any, cast
 
 from ..config import Config
 from .base import BaseSkill, SkillResult, SkillScope
 
-PENDING_DMS_FILE = None
+PENDING_DMS_FILE: Path | None = None
 
 
-def _get_pending_file():
+def _get_pending_file() -> Path:
     global PENDING_DMS_FILE
     if PENDING_DMS_FILE is None:
-        from pathlib import Path
-
         PENDING_DMS_FILE = Path.home() / ".dumclaw" / "pending_dms.json"
     return PENDING_DMS_FILE
 
@@ -58,7 +57,7 @@ class ReplyToDMSkill(BaseSkill):
             cli_enabled=False,
         )
 
-    async def execute(self, message: str, reply_to_event_id: str = "") -> SkillResult:
+    async def execute(self, message: str, reply_to_event_id: str = "") -> SkillResult:  # type: ignore[override]
         if not message:
             return SkillResult(
                 success=False,
@@ -112,10 +111,8 @@ class ReplyToDMSkill(BaseSkill):
                     error="connection_failed",
                 )
 
-            success = await client.send_dm(
-                recipient="", message=message, reply_to=reply_to_event_id
-            )
-            await client.disconnect()
+            success = await client.send_dm(recipient_npub="", message=message)
+            await cast(Any, client).disconnect()
 
             if success:
                 return SkillResult(
@@ -173,7 +170,7 @@ class ReplyToDMSkill(BaseSkill):
             ]
 
             event = Event(
-                pubkey=keys.public_key(),
+                pubkey=keys.public_key().to_hex(),
                 kind=Kind(4),
                 tags=tags,
                 content=encrypted,
@@ -246,7 +243,7 @@ class PostNoteSkill(BaseSkill):
             cli_enabled=False,
         )
 
-    async def execute(self, content: str, reply_to: str = "") -> SkillResult:
+    async def execute(self, content: str, reply_to: str = "") -> SkillResult:  # type: ignore[override]
         if not content:
             return SkillResult(
                 success=False,
@@ -302,14 +299,15 @@ class PostNoteSkill(BaseSkill):
             if reply_to:
                 tags.append(["e", reply_to, "", "reply"])
 
-            event = EventBuilder(Kind(1), content, tags).to_event(client._keys.public_key())
-            signed = await client.sign_event(event.to_json())
+            event = EventBuilder(Kind(1), content)
+            event_signed = cast(Any, event).to_event(cast(Any, client)._keys.public_key())
+            signed = await client.sign_event(cast(Any, event_signed).to_json())
 
             from nostr_sdk import Event
 
-            evt = Event.from_json(signed)
-            await client.publish(evt)
-            await client.disconnect()
+            evt = Event.from_json(signed or "")
+            await cast(Any, client).publish(evt)
+            await cast(Any, client).disconnect()
 
             return SkillResult(
                 success=True,

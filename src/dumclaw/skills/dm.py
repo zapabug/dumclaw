@@ -13,7 +13,7 @@ Rules:
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast, TYPE_CHECKING
 
 from ..config import Config
 from ..contacts import get_contacts_manager
@@ -63,19 +63,19 @@ class DMSkill(BaseSkill):
     def _get_admin_npub(self) -> str | None:
         """Get admin npub from config."""
         config = Config.load()
-        return config.get("security.admin_npub")
+        return cast(str | None, config.get("security.admin_npub"))
 
-    def _get_pending_dms(self) -> list[dict]:
+    def _get_pending_dms(self) -> list[dict[str, Any]]:
         """Load pending DMs."""
         if PENDING_DMS_FILE.exists():
             try:
                 with open(PENDING_DMS_FILE) as f:
-                    return json.load(f)
+                    return cast(list[dict[str, Any]], json.load(f))
             except Exception:
                 pass
         return []
 
-    def _save_pending_dms(self, dms: list[dict]):
+    def _save_pending_dms(self, dms: list[dict[str, Any]]) -> None:
         """Save pending DMs."""
         PENDING_DMS_FILE.parent.mkdir(parents=True, exist_ok=True)
         with open(PENDING_DMS_FILE, "w") as f:
@@ -173,7 +173,7 @@ class DMSkill(BaseSkill):
                 return self._queue_dm(recipient, message)
 
             success = await client.send_dm(recipient, message)
-            await client.disconnect()
+            await cast(Any, client).disconnect()
 
             if success:
                 return SkillResult(
@@ -211,7 +211,7 @@ class DMSkill(BaseSkill):
             encrypted = nip04_encrypt(keys.secret_key(), recipient_pk, message)
 
             event = Event(
-                pubkey=keys.public_key(),
+                pubkey=keys.public_key().to_hex(),
                 kind=Kind(4),
                 tags=[["p", recipient_pk.to_hex()]],
                 content=encrypted,
@@ -238,7 +238,7 @@ class DMSkill(BaseSkill):
             print(f"Bot keys send error: {e}")
             return self._queue_dm(recipient, message)
 
-    async def execute(self, **kwargs) -> SkillResult:
+    async def execute(self, **kwargs: Any) -> SkillResult:
         """
         Send a DM.
 
@@ -277,18 +277,26 @@ class DMSkill(BaseSkill):
         if error:
             return error
 
+        if resolved_recipient is None:
+            return SkillResult(
+                success=False,
+                message="Could not resolve recipient",
+                error="resolution_failed",
+            )
+
         config = Config.load()
         signing_mode = config.get("signing.mode", "bot_keys")
 
+        recipient_for_send = resolved_recipient
         if signing_mode == "nip46":
-            result = await self._send_via_nip46(resolved_recipient, message)
+            result = await self._send_via_nip46(recipient_for_send, message)
         else:
-            result = await self._send_via_bot_keys(resolved_recipient, message)
+            result = await self._send_via_bot_keys(recipient_for_send, message)
 
         if result.success:
-            contact = contacts.lookup(resolved_recipient)
+            contact = contacts.lookup(recipient_for_send)
             name = (
-                contact.alias if contact and contact.alias else f"npub...{resolved_recipient[-6:]}"
+                contact.alias if contact and contact.alias else f"npub...{recipient_for_send[-6:]}"
             )
             result.message = (
                 f"DM sent to {name}. Done! Hint: Check your Nostr client for the message."

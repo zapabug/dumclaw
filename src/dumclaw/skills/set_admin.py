@@ -4,7 +4,7 @@ Dumclaw Admin Skill
 Set the admin npub for DM routing.
 """
 
-from typing import Any
+from typing import Any, cast
 
 from ..config import Config
 from .base import BaseSkill, SkillResult
@@ -35,7 +35,7 @@ class SetAdminSkill(BaseSkill):
     def get_required_params(self) -> list[str]:
         return ["npub"]
 
-    async def execute(self, **kwargs) -> SkillResult:
+    async def execute(self, **kwargs: Any) -> SkillResult:
         """Set admin npub with bunker permission if needed."""
         npub = kwargs.get("npub")
 
@@ -98,7 +98,7 @@ class SetAdminSkill(BaseSkill):
                 }
 
                 signed_event = await bunker.sign_event(json.dumps(event_data))
-                await bunker.disconnect()
+                await cast(Any, bunker).disconnect()
 
                 if not signed_event:
                     return SkillResult(
