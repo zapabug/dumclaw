@@ -188,7 +188,8 @@ def run_wizard(name: str | None = None, force: bool = False, defaults: bool = Fa
     nsec = None
     bunker_uri = None
     actual_bunker_pubkey = None
-    mode = "web_only"
+    nostr_mode = "web_only"
+    runtime_mode = "cli"  # Default to CLI mode
     relays = DEFAULT_RELAYS.copy()
 
     if setup_choice == 0:
@@ -227,7 +228,8 @@ def run_wizard(name: str | None = None, force: bool = False, defaults: bool = Fa
                 bunker_uri = None
                 actual_bunker_pubkey = None
 
-            mode = "nostr_web"
+            nostr_mode = "nostr_web"
+            runtime_mode = "nostr"
 
         else:
             # Generate QR
@@ -260,7 +262,8 @@ def run_wizard(name: str | None = None, force: bool = False, defaults: bool = Fa
 
                 bunker_uri = uri
                 npub = temp_pubkey
-                mode = "nostr_web"
+                nostr_mode = "nostr_web"
+                runtime_mode = "nostr"
                 actual_bunker_pubkey = None
 
                 bunker_secret = None  # Initialize for QR flow
@@ -324,7 +327,8 @@ def run_wizard(name: str | None = None, force: bool = False, defaults: bool = Fa
                 print(f"{RED}QR setup failed: {e}{RESET}")
                 print("You can set up bunker later via: dumclaw bunker connect")
                 bunker_uri = None
-                mode = "web_only"
+                nostr_mode = "web_only"
+                runtime_mode = "cli"
 
     elif setup_choice == 1:
         # Generate new keypair
@@ -332,7 +336,8 @@ def run_wizard(name: str | None = None, force: bool = False, defaults: bool = Fa
         keypair = NostrKeypair.generate()
         npub = keypair.npub
         nsec = keypair.nsec
-        mode = "nostr_web"
+        nostr_mode = "nostr_web"
+        runtime_mode = "nostr"
 
         print(f"\n{GREEN}Keypair generated!{RESET}")
         print(f"  npub: {npub}")
@@ -352,7 +357,8 @@ def run_wizard(name: str | None = None, force: bool = False, defaults: bool = Fa
         try:
             keypair = NostrKeypair.from_nsec(nsec)
             npub = keypair.npub
-            mode = "nostr_web"
+            nostr_mode = "nostr_web"
+            runtime_mode = "nostr"
             print(f"\n{GREEN}Valid keypair loaded!{RESET}")
             print(f"npub: {npub}")
         except Exception as e:
@@ -367,7 +373,8 @@ def run_wizard(name: str | None = None, force: bool = False, defaults: bool = Fa
         keypair = NostrKeypair.generate()
         npub = keypair.npub
         nsec = keypair.nsec
-        mode = "web_only"
+        nostr_mode = "web_only"
+        runtime_mode = "cli"  # CLI mode - Nostr features disabled
 
         print(f"Generated npub: {npub}")
         print(f"\n{YELLOW}Save this nsec for recovery:{RESET}")
@@ -388,7 +395,8 @@ def run_wizard(name: str | None = None, force: bool = False, defaults: bool = Fa
     if nsec:
         config.set("agent.nsec", nsec)
 
-    config.set("network.mode", mode)
+    config.set("runtime.mode", runtime_mode)
+    config.set("network.mode", nostr_mode)
     config.set("network.relays", relays)
 
     if bunker_uri:
@@ -438,7 +446,8 @@ def run_wizard(name: str | None = None, force: bool = False, defaults: bool = Fa
 Summary:
   Name: {agent_name}
   Persona: {persona}
-  Mode: {mode}
+  Mode: {nostr_mode}
+  Runtime: {runtime_mode}
   Npub: {npub[:20] + "..." if npub else "Not set"}
 """)
 

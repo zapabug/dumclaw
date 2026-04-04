@@ -170,15 +170,33 @@ cd .. && python -m dumclaw.main web
 
 ## Mode Differentiation System
 
-### Needs Testing
-- [ ] Skill retriever returns minimal skills: `["dm", "post", "reply"]`
-- [ ] "list skills" shows all skills with descriptions
-- [ ] Semantic retrieval works (if embedder available)
-- [ ] Keyword fallback works (no embedder)
-- [ ] Dum mode: Model outputs JSON, skill executes, Gerald speaks
-- [ ] Dum mode: Invalid JSON falls through to normal response
-- [ ] Agent mode: Mode routing based on config
-- [ ] `skills.minimal_presentation` config toggle works
-- [ ] `llm.tier` config (dum/agent/pro) routes correctly
-- [ ] `skills.semantic_retrieval` config works
-- [ ] `skills.max_skills_shown` config works
+### Implemented ✅
+- Phase 1.1-1.3: Category filtering, `get_skills_by_category()`
+- Phase 2.1: Retry logic (2 retries on failure)
+- Phase 3.1: JSON tool call instructions in system prompt
+- Permission system: BLOCKED/CONFIRM/ALLOW levels
+- Provider routing: Discovery vs response model separation
+- Secret scanner: nsec, hex keys, API keys detected
+- Context capping: 50K char limit
+- Parallel execution: asyncio-based parallel tool calls
+
+### Test Coverage (190 tests) ✅
+- test_skills.py: Registry, execution, retry logic
+- test_skill_base.py: SkillScope, SkillResult, BaseSkill
+- test_agent.py: Agent loop, mode routing
+- test_permissions.py: Permission levels, blocked/confirm/allow
+- test_router.py: Provider routing, model tiers
+- test_secret_scanner.py: Secret detection patterns
+- test_context_cap.py: Context capping, truncation
+- test_parallel_exec.py: Parallel tool execution
+- test_dum_parser.py: DumOutputParser
+- test_skill_retriever.py: SkillRetriever
+- test_config.py: Config loading, defaults, persistence
+- test_llm.py: Ollama client, model tier detection
+- test_wizard.py: URI parsing, wizard helpers
+- test_memory.py: MemoryDatabase SQLite storage
+- test_network.py: NostrKeypair generation, serialization
+
+### Still to add (Low Priority)
+- Streaming tests (DELTA uses generator patterns)
+- EncryptedMemoryStore tests (requires Ollama embed model)

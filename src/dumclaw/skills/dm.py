@@ -17,7 +17,7 @@ from typing import Any
 
 from ..config import Config
 from ..contacts import get_contacts_manager
-from .base import BaseSkill, SkillResult
+from .base import BaseSkill, SkillResult, SkillScope
 
 PENDING_DMS_FILE = Path.home() / ".dumclaw" / "pending_dms.json"
 
@@ -51,6 +51,14 @@ class DMSkill(BaseSkill):
 
     def get_required_params(self) -> list[str]:
         return ["message"]
+
+    @property
+    def scope(self) -> SkillScope:
+        return SkillScope(
+            modes={"agent", "pro"},
+            category="nostr",
+            cli_enabled=False,
+        )
 
     def _get_admin_npub(self) -> str | None:
         """Get admin npub from config."""

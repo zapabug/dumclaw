@@ -30,13 +30,34 @@ class SkillRetriever:
             "name": "send_dm",
             "description": "send encrypted DM to Nostr contact",
             "keywords": ["dm", "send", "message", "to", "contact"],
+            "category": "nostr",
         },
         {
             "name": "post_note",
             "description": "post public note to Nostr",
             "keywords": ["post", "note", "public", "publish", "tweet"],
+            "category": "nostr",
+        },
+        {
+            "name": "reply_dm",
+            "description": "reply to incoming DM",
+            "keywords": ["reply", "respond", "back", "answer"],
+            "category": "nostr",
         },
     ]
+
+    ALWAYS_INCLUDE = {"general", "system"}
+
+    CATEGORY_MAP = {
+        "nostr": ["nostr"],
+        "dm": ["nostr"],
+        "post": ["nostr"],
+        "memory": ["memory"],
+        "search": ["memory"],
+        "admin": ["admin"],
+    }
+
+    MAX_TOOLS_AGENT_MODE = 10
 
     LIST_INTENTS = [
         "list",
@@ -94,20 +115,34 @@ class SkillRetriever:
         return any(intent in message_lower for intent in self.LIST_INTENTS)
 
     def _keyword_retrieve(self, message: str) -> list[dict]:
-        """Keyword-based retrieval."""
+        """Keyword-based retrieval with category filtering."""
         message_lower = message.lower()
         config = self._load_config()
         max_skills = config.get("skills.max_skills_shown", 3)
 
+        categories = self._detect_categories(message_lower)
+
         scores = []
         for skill in self.SKILL_DEFINITIONS:
-            score = sum(1 for kw in skill["keywords"] if kw in message_lower)
-            scores.append((skill["name"], score))
+            keyword_score = sum(1 for kw in skill["keywords"] if kw in message_lower)
+            category_bonus = 1 if skill["category"] in categories else 0
+            total_score = keyword_score + category_bonus
+            scores.append((skill["name"], total_score))
 
         scores.sort(key=lambda x: x[1], reverse=True)
         top_skills = [name for name, _ in scores[:max_skills]]
 
         return [{"name": name} for name in top_skills]
+
+    def _detect_categories(self, message: str) -> set[str]:
+        """Detect relevant categories from message."""
+        cats = set(self.ALWAYS_INCLUDE)
+
+        for key, mapped in self.CATEGORY_MAP.items():
+            if key in message:
+                cats.update(mapped)
+
+        return cats
 
     def get_system_hint(self, message: str) -> str:
         """Generate minimal system hint for model."""
@@ -142,7 +177,22 @@ class SkillRetriever:
 
 Available tools: {skill_list}
 
-If user asks to send a DM or post a note, use the tool. Otherwise, just respond normally."""
+## Tool Instructions
+
+For ANY action (send DM, post note, reply), you MUST output a JSON tool call.
+Text-only responses do NOT execute actions.
+
+How to call tools:
+```json
+{{"name": "tool_name", "arguments": {{"param": "value"}}}}
+```
+
+Rules:
+1. For ANY action involving tools: output a JSON tool call
+2. After seeing tool results, you may call more tools or give final answer
+3. Only respond with plain text for questions that need NO action
+4. Each request is independent - call the tool again even if similar before
+5. NEVER pretend you performed an action - if you didn't call a tool, it didn't happen"""
 
     def _semantic_retrieve(self, message: str) -> list[dict]:
         """Semantic retrieval using embeddings."""

@@ -7,7 +7,7 @@ Send DMs, replies, and post public notes.
 from typing import Any
 
 from ..config import Config
-from .base import BaseSkill, SkillResult
+from .base import BaseSkill, SkillResult, SkillScope
 
 PENDING_DMS_FILE = None
 
@@ -16,6 +16,7 @@ def _get_pending_file():
     global PENDING_DMS_FILE
     if PENDING_DMS_FILE is None:
         from pathlib import Path
+
         PENDING_DMS_FILE = Path.home() / ".dumclaw" / "pending_dms.json"
     return PENDING_DMS_FILE
 
@@ -48,6 +49,14 @@ class ReplyToDMSkill(BaseSkill):
 
     def get_required_params(self) -> list[str]:
         return ["message", "reply_to_event_id"]
+
+    @property
+    def scope(self) -> SkillScope:
+        return SkillScope(
+            modes={"agent", "pro"},
+            category="nostr",
+            cli_enabled=False,
+        )
 
     async def execute(self, message: str, reply_to_event_id: str = "") -> SkillResult:
         if not message:
@@ -103,7 +112,9 @@ class ReplyToDMSkill(BaseSkill):
                     error="connection_failed",
                 )
 
-            success = await client.send_dm(recipient="", message=message, reply_to=reply_to_event_id)
+            success = await client.send_dm(
+                recipient="", message=message, reply_to=reply_to_event_id
+            )
             await client.disconnect()
 
             if success:
@@ -226,6 +237,14 @@ class PostNoteSkill(BaseSkill):
 
     def get_required_params(self) -> list[str]:
         return ["content"]
+
+    @property
+    def scope(self) -> SkillScope:
+        return SkillScope(
+            modes={"agent", "pro"},
+            category="nostr",
+            cli_enabled=False,
+        )
 
     async def execute(self, content: str, reply_to: str = "") -> SkillResult:
         if not content:

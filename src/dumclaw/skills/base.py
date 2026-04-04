@@ -18,6 +18,8 @@ class SkillScope:
     modes: set[str] = field(default_factory=lambda: {"dum", "agent", "pro"})
     user_enabled: bool = True
     requires_confirmation: bool = False
+    category: str = "general"  # general, nostr, memory, admin
+    cli_enabled: bool = True  # Whether skill is available in CLI mode
 
 
 def is_admin(npub: str) -> bool:

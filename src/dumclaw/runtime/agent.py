@@ -2,10 +2,12 @@
 Dumclaw Agent Runtime
 
 Main agent that coordinates LLM, memory, and skills.
+Uses brain/ module for intent routing and tool selection.
 """
 
 from typing import TYPE_CHECKING, Any
 
+from ..brain import DUMRouter
 from ..skills import (
     SkillResult,
     execute_skill,
@@ -28,6 +30,7 @@ class DumclawAgent:
     Main Dumclaw agent.
 
     Coordinates LLM, memory, and skills to respond to user messages.
+    Uses brain/ module for intent routing and tool selection.
     """
 
     def __init__(
@@ -42,6 +45,13 @@ class DumclawAgent:
         self._skills_initialized = False
         self.skill_retriever = SkillRetriever(config)
         self.parser = DumOutputParser()
+        self._init_brain()
+
+    def _init_brain(self) -> None:
+        """Initialize brain module (DUM router)."""
+        self._ensure_skills_initialized()
+        skill_names = [s.name for s in get_all_skills()]
+        self.router = DUMRouter(available_tools=skill_names)
 
     def _ensure_skills_initialized(self):
         """Initialize skills if not already done."""
@@ -59,16 +69,19 @@ class DumclawAgent:
         message: str,
         use_tools: bool = True,
         max_tool_calls: int = 5,
+        npub: str | None = None,
     ) -> str:
         """
         Process a chat message.
 
         Routes to appropriate mode handler based on config.
+        Uses brain/ DUM router for intent classification and tool selection.
 
         Args:
             message: User message
             use_tools: Whether to enable skill execution
             max_tool_calls: Maximum number of tool calls per message
+            npub: npub of the sender (for permission checking)
 
         Returns:
             Agent response string
@@ -81,23 +94,23 @@ class DumclawAgent:
         mode = self.config.get("llm.tier", "agent")
 
         if mode == "dum":
-            return await self.chat_dum(message)
+            return await self.chat_dum(message, npub=npub)
         elif mode == "agent":
-            return await self._chat_agent(message, max_tool_calls)
+            return await self._chat_agent(message, max_tool_calls, npub=npub)
         elif mode == "pro":
-            return await self._chat_pro(message)
+            return await self._chat_pro(message, npub=npub)
         else:
-            return await self._chat_agent(message, max_tool_calls)
+            return await self._chat_agent(message, max_tool_calls, npub=npub)
 
-    async def _chat_agent(self, message: str, max_tool_calls: int) -> str:
+    async def _chat_agent(self, message: str, max_tool_calls: int, npub: str | None = None) -> str:
         """Agent mode: Native tool calling with minimal skill presentation."""
         if self.config.get("skills.minimal_presentation", True):
-            return await self._chat_minimal(message, max_tool_calls)
-        return await self._chat_full(message, max_tool_calls)
+            return await self._chat_minimal(message, max_tool_calls, npub=npub)
+        return await self._chat_full(message, max_tool_calls, npub=npub)
 
-    async def _chat_pro(self, message: str) -> str:
+    async def _chat_pro(self, message: str, npub: str | None = None) -> str:
         """Pro mode: Route based on config (future: CVMI/cloud)."""
-        return await self._chat_agent(message, max_tool_calls=3)
+        return await self._chat_agent(message, max_tool_calls=3, npub=npub)
 
     async def _chat_no_tools(self, message: str) -> str:
         """Chat without tools."""
@@ -112,10 +125,17 @@ class DumclawAgent:
         )
         return response.message.content if hasattr(response, "message") else str(response)
 
-    async def _chat_minimal(self, message: str, max_tool_calls: int) -> str:
-        """Chat with minimal skill presentation (3-4 skills)."""
+    async def _chat_minimal(
+        self, message: str, max_tool_calls: int, npub: str | None = None
+    ) -> str:
+        """Chat with minimal skill presentation (3-4 skills) using DUM router."""
+        route_output = self.router.process(message)
+        skill_names = route_output.tool_selection
+
+        if not skill_names:
+            return await self._chat_no_tools(message)
+
         system_hint = self.skill_retriever.get_system_hint(message)
-        skill_names = self.skill_retriever.get_skill_names(message)
 
         messages = [
             {"role": "system", "content": system_hint},
@@ -193,7 +213,7 @@ class DumclawAgent:
             else str(final_response)
         )
 
-    async def _chat_full(self, message: str, max_tool_calls: int) -> str:
+    async def _chat_full(self, message: str, max_tool_calls: int, npub: str | None = None) -> str:
         """Full skill presentation (all skills with descriptions)."""
         messages = [
             {"role": "system", "content": self._get_system_prompt()},
@@ -270,12 +290,18 @@ class DumclawAgent:
             else str(final_response)
         )
 
-    async def chat_dum(self, message: str) -> str:
+    async def chat_dum(self, message: str, npub: str | None = None) -> str:
         """Dum mode: Minimal context, Gerald's voice.
 
+        Uses DUM router for intent classification and tool selection.
         Model outputs JSON, Python parses and executes skill,
         then Gerald speaks the result.
         """
+        route_output = self.router.process(message)
+
+        if route_output.mode == "dum" and not route_output.tool_selection:
+            return await self._chat_no_tools(message)
+
         system_hint = self.skill_retriever.get_system_hint(message)
 
         messages = [

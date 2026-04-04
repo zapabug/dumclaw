@@ -68,6 +68,9 @@ def main():
     )
     session_parser.add_argument("value", nargs="?", help="Value for mode (on_demand/always_on)")
 
+    # shell command
+    subparsers.add_parser("shell", help="Start interactive CLI shell")
+
     # signer command (NIP-46 remote signer)
     signer_parser = subparsers.add_parser("signer", help="NIP-46 remote signer management")
     signer_subparsers = signer_parser.add_subparsers(dest="signer_action", help="Signer actions")
@@ -191,10 +194,12 @@ def main():
             print(f"Idle Timeout: {manager.idle_timeout}s")
         elif args.action == "start":
             import asyncio
+
             asyncio.run(manager.start_session())
             print(f"Session started: {manager.get_state_value()}")
         elif args.action == "stop":
             import asyncio
+
             asyncio.run(manager.end_session())
             print(f"Session stopped: {manager.get_state_value()}")
         elif args.action == "mode":
@@ -243,11 +248,14 @@ def main():
 
                 # Save state
                 with open(save_file, "w") as f:
-                    json.dump({
-                        "bunker_pubkey": parsed.get("pubkey"),
-                        "user_pubkey": user_pubkey,
-                        "relays": parsed.get("relays", []),
-                    }, f)
+                    json.dump(
+                        {
+                            "bunker_pubkey": parsed.get("pubkey"),
+                            "user_pubkey": user_pubkey,
+                            "relays": parsed.get("relays", []),
+                        },
+                        f,
+                    )
 
                 # Update config
                 config.set("signing.mode", "nip46")
@@ -362,12 +370,16 @@ def main():
                 # Save connection state
                 state_file = setup.state_dir / "nip46_connection.json"
                 import json
+
                 with open(state_file, "w") as f:
-                    json.dump({
-                        "bunker_pubkey": bunker_pk,
-                        "user_pubkey": user_pubkey,
-                        "relays": setup.state.relays,
-                    }, f)
+                    json.dump(
+                        {
+                            "bunker_pubkey": bunker_pk,
+                            "user_pubkey": user_pubkey,
+                            "relays": setup.state.relays,
+                        },
+                        f,
+                    )
 
                 # Update config
                 config.set("signing.mode", "nip46")

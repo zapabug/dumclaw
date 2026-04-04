@@ -61,3 +61,4 @@ build/
 *.swo
 
 # Scripts
+docs/DELTA_q.md

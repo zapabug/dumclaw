@@ -22,6 +22,9 @@ DEFAULT_CONFIG = {
         "nsec": None,
         "persona": "grumpy",
     },
+    "runtime": {
+        "mode": "cli",  # "cli" | "nostr" | "web"
+    },
     "signing": {
         "mode": "bot_keys",  # "bot_keys" or "nip46"
         "nip46_uri": None,  # NIP-46 connection URI (for nip46 mode)
@@ -294,3 +297,17 @@ class Config:
 def load_config(config_path: str | None = None) -> Config:
     """Convenience function to load config."""
     return Config.load(config_path)
+
+
+def is_cli_mode(config: Config | None = None) -> bool:
+    """Check if Dumclaw is running in CLI mode (Nostr features disabled)."""
+    if config is None:
+        config = Config.load()
+    return config.get("runtime.mode", "cli") == "cli"
+
+
+def is_nostr_mode(config: Config | None = None) -> bool:
+    """Check if Dumclaw is running in Nostr mode (full Nostr features)."""
+    if config is None:
+        config = Config.load()
+    return config.get("runtime.mode", "cli") == "nostr"
