@@ -24,7 +24,7 @@ BOLD = "\033[1m"
 RESET = "\033[0m"
 CLEAR = "\033[2J"
 
-DEFAULT_RELAYS = ["wss://nip17.com", "wss://relay.primal.net"]
+DEFAULT_RELAYS = ["wss://relay.nip46.com", "wss://relay.primal.net", "wss://relay.snort.social"]
 
 
 def clear_screen() -> None:
@@ -276,37 +276,33 @@ def run_wizard(name: str | None = None, force: bool = False, defaults: bool = Fa
         setup = None  # type: SetupFlow | None  # Initialize for both paths
 
         if bunker_method == 0:
-            # Paste URI
+            # Paste URI - use relays from URI (user's best relays)
             print("\nPaste your bunker URI (from Bunker app):")
             bunker_uri = get_input("URI: ").strip()
 
-            # Parse URI for bunker pubkey, secret, and relays
-            from ..network.nip46_client import parse_bunker_uri
+            from dumclaw.setup.flow import SetupFlow
 
-            parsed = parse_bunker_uri(bunker_uri)
+            try:
+                setup = SetupFlow()
+                parsed = setup.setup_from_uri(bunker_uri)
 
-            if parsed and parsed.get("pubkey"):
-                actual_bunker_pubkey = parsed["pubkey"]
+                actual_bunker_pubkey = parsed["bunker_pubkey"]
                 bunker_secret = parsed.get("secret")
+                relays = parsed.get("relays", [])
                 npub = None  # Dumclaw doesn't have its own key in bunker mode
-
-                # Merge relays
-                if parsed.get("relays"):
-                    for r in parsed["relays"]:
-                        r_clean = r.rstrip("/")
-                        if r_clean not in relays:
-                            relays.append(r_clean)
 
                 print(f"\n{GREEN}Bunker configured!{RESET}")
                 print(f"Bunker pubkey: {actual_bunker_pubkey[:20]}...")
                 print(f"Relays: {', '.join(relays)}")
-            else:
-                print(f"{YELLOW}Could not parse bunker URI.{RESET}")
+            except Exception as e:
+                print(f"{YELLOW}Could not parse bunker URI: {e}{RESET}")
                 bunker_uri = None
                 actual_bunker_pubkey = None
+                bunker_secret = None
 
             nostr_mode = "nostr_web"
             runtime_mode = "nostr"
+            setup = None  # No setup needed for paste flow
 
         else:
             # Generate QR
@@ -319,7 +315,8 @@ def run_wizard(name: str | None = None, force: bool = False, defaults: bool = Fa
                 config = Config.load()
 
                 setup = SetupFlow()
-                qr_data = setup.generate_qr_data(relays=relays)
+                # QR flow: use our default NIP-46 relays (ignore old relay list)
+                qr_data = setup.generate_qr_data()
                 uri = qr_data["uri"]
                 temp_pubkey = qr_data["client_pubkey"]
 

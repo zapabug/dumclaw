@@ -36,7 +36,36 @@ params = dict(p.split("=", 1) for p in parts[1].split("&"))
 ### Signer-Initiated (`bunker://`) - Paste Flow
 
 ```
-bunker://<bunker_pubkey>?relay=<url>&secret=<secret>
+bunker://<bunker_pubkey>?relay=<url>&relay=<url>&secret=<secret>
+```
+
+**Example:**
+```
+bunker://699af55b12ba03620cda782766ea5555b78f2b94ff36f1855c69cd4126f3b545?relay=wss://relay.primal.net&relay=wss://relay.nip46.com&secret=e7dd81be-fa32-47ea-8a7d-32230aa5ffba
+```
+
+**Key points:**
+- `bunker_pubkey` is the bunker's actual pubkey (not the client's)
+- `secret` is a UUID-style shared secret for this connection
+- Each connection gets a fresh secret - old secrets give "already connected" error
+
+**Parsing:**
+```python
+def parse_bunker_uri(uri):
+    if uri.startswith("bunker://"):
+        uri = uri[9:]
+    parts = uri.split("?")
+    bunker_pubkey = parts[0]
+    relays = []
+    secret = ""
+    for param in parts[1].split("&"):
+        if "=" in param:
+            key, value = param.split("=", 1)
+            if key == "relay":
+                relays.append(value.rstrip("/"))
+            elif key == "secret":
+                secret = value
+    return bunker_pubkey, relays, secret
 ```
 
 ---
@@ -132,7 +161,19 @@ nip44_encrypt(secret_key, recipient_pubkey, plaintext, Nip44Version.V2)
 - **Client encrypts TO bunker** using bunker's pubkey
 - **Bunker encrypts TO client** using client's pubkey
 
-### Example (Python/nostr-sdk)
+### Decryption (CRITICAL)
+- **Client decrypts bunker responses** using `client_sk + bunker_pubkey`
+
+```python
+# Decrypt bunker's response
+decrypted = nip44_decrypt(
+    client_sk,           # Client's secret key
+    bunker_pubkey,       # Bunker's public key (from URI)
+    response_content
+)
+```
+
+---
 ```python
 from nostr_sdk import nip44_encrypt, PublicKey, Nip44Version, Keys
 import json
@@ -254,7 +295,7 @@ Encrypt/decrypt content using NIP-44.
 
 ## Code Examples
 
-### Python (nostr-sdk)
+### Python (nostr-sdk) - Paste URI Flow
 
 ```python
 import asyncio
@@ -266,57 +307,67 @@ from nostr_sdk import (
     PublicKey, Nip44Version
 )
 
-CLIENT_NSEC = "hex_private_key"
-BUNKER_PK = "hex_bunker_pubkey"
-RELAYS = ["wss://relay.primal.net"]
+# From bunker:// URI
+BUNKER_URI = "bunker://699af55b...?relay=...&secret=..."
+RELAYS = ["wss://relay.primal.net", "wss://relay.nip46.com"]
 
-async def connect_to_bunker():
-    # Generate client keypair
-    client_keys = Keys.parse(CLIENT_NSEC)
-    client_pk = client_keys.public_key().to_hex()
+async def connect_from_uri(bunker_uri, relays):
+    # Parse URI
+    bunker_pubkey, relays, secret = parse_bunker_uri(bunker_uri)
+    
+    # Generate fresh client keypair for each connection
+    client = Keys.generate()
+    client_pk = client.public_key().to_hex()
+    client_sk = client.secret_key()
     
     # Build connect request
     request = {
-        "id": f"con_{int(asyncio.get_event_loop().time() * 1000)}",
+        "id": f"c{int(time.time() * 1000)}",
         "method": "connect",
-        "params": [client_pk, "secret_from_qr", "get_public_key,sign_event,nip44_encrypt,nip44_decrypt"]
+        "params": [client_pk, secret, "get_public_key,sign_event,nip44_encrypt,nip44_decrypt"]
     }
     
     # Encrypt to bunker
     encrypted = nip44_encrypt(
-        client_keys.secret_key(),
-        PublicKey.parse(BUNKER_PK),
+        client_sk,
+        PublicKey.parse(bunker_pubkey),
         json.dumps(request),
         Nip44Version.V2
     )
     
-    # Build event (NO p-tag for initial connect)
+    # Build event with p-tag
     builder = EventBuilder(Kind(24133), encrypted)
-    signed = builder.build(client_keys.public_key()).sign_with_keys(client_keys)
-    event_json = json.loads(signed.as_json())
+    builder = builder.tags([Tag.parse(["p", bunker_pubkey])])
+    event = builder.build(client.public_key()).sign_with_keys(client)
+    event_json = json.loads(event.as_json())
     
-    # Subscribe for responses
-    async with websockets.connect(RELAYS[0]) as ws:
+    async with websockets.connect(relays[0], ping_interval=None) as ws:
+        # Subscribe to responses tagged to our client key
         await ws.send(json.dumps([
-            "REQ", "sub1",
-            {"kinds": [24133], "#p": [client_pk], "since": int(time.time()) - 10}
+            "REQ", "test",
+            {"kinds": [24133], "#p": [client_pk], "since": int(time.time()) - 30}
         ]))
+        await asyncio.sleep(0.3)
         
-        # Send request
+        # Send connect request
         await ws.send(json.dumps(["EVENT", event_json]))
         
         # Wait for response
-        async for msg in ws:
+        for _ in range(10):
+            msg = await asyncio.wait_for(ws.recv(), timeout=2)
             data = json.loads(msg)
-            if data[0] == "EVENT" and data[2]["pubkey"] == BUNKER_PK:
+            
+            if data[0] == "EVENT" and data[2]["pubkey"] == bunker_pubkey:
+                # DECRYPT with client_sk + bunker_pubkey
                 decrypted = nip44_decrypt(
-                    client_keys.secret_key(),
-                    PublicKey.parse(BUNKER_PK),
+                    client_sk,
+                    PublicKey.parse(bunker_pubkey),
                     data[2]["content"]
                 )
                 response = json.loads(decrypted)
                 if response.get("result") == "ack":
-                    return True
+                    print("Connected!")
+                    return client_pk, client_sk  # Save these for future requests
 ```
 
 ### TypeScript (nostr-tools v2)
@@ -369,6 +420,16 @@ const event = await signer.signEvent({
 2. Secret expired or already used
 3. Client keypair mismatch
 
+### Issue: "already connected"
+
+**Cause:** Bunker already has a stored connection for this client pubkey.
+
+**Fix:** Generate a fresh client keypair. Each connection requires a new ephemeral key.
+
+```python
+client = Keys.generate()  # Fresh keypair
+```
+
 ### Issue: Timeout
 
 **Possible causes:**
@@ -377,20 +438,6 @@ const event = await signer.signEvent({
 3. Relay latency
 
 **Fix:** Use dedicated NIP-46 relays, increase timeout to 60+ seconds
-
-### Issue: TimeoutError Not Caught (Recurring Bug)
-
-**Symptom:** Code exits early even with 60s timeout set.
-
-**Root Cause:** Python's `asyncio.wait_for()` raises `asyncio.TimeoutError`, not Python's built-in `TimeoutError`. If code only catches `TimeoutError`, the exception is re-raised and breaks the loop.
-
-**Fix:** Always catch both:
-```python
-except (TimeoutError, asyncio.TimeoutError):
-    continue  # Or break depending on context
-```
-
-**Why it recurs:** This is a common Python gotcha - `asyncio.TimeoutError` is a subclass of `Exception`, NOT `TimeoutError` (they're only aliased in Python 3.11+ for compatibility).
 
 ### Debug Logging
 

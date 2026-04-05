@@ -45,7 +45,7 @@ def get_client_keys():
 def get_bunker_secret():
     from dumclaw.config import Config
 
-    return Config.load().get("signing.client_secret") or Config.load().get("signing.bunker_secret")
+    return Config.load().get("signing.bunker_secret") or Config.load().get("signing.client_secret")
 
 
 async def test_amber_flow():
@@ -78,22 +78,40 @@ async def test_amber_flow():
                 )
                 await asyncio.sleep(0.3)
 
-                # Connect
-                params = [client_pk_hex, bunker_secret] if bunker_secret else [client_pk_hex]
+                # Connect - params: [pubkey, secret, perms]
+                params = (
+                    [
+                        client_pk_hex,
+                        bunker_secret,
+                        "get_public_key,sign_event,nip44_encrypt,nip44_decrypt",
+                    ]
+                    if bunker_secret
+                    else [
+                        client_pk_hex,
+                        "Dumclaw Test",
+                        "get_public_key,sign_event,nip44_encrypt,nip44_decrypt",
+                    ]
+                )
                 req = {"id": f"ding_{int(time.time())}", "method": "connect", "params": params}
+                # For initial connect, encrypt to CLIENT's pubkey
+                # Bunker extracts client pubkey from event.pubkey to decrypt
                 enc = nip44_encrypt(
                     client_sk.secret_key(),
-                    PublicKey.parse(BUNKER_PK),
+                    client_sk.public_key(),
                     json.dumps(req),
                     Nip44Version.V2,
                 )
                 ev = (
                     EventBuilder(Kind(24133), enc)
-                    .tags([Tag.parse(["p", BUNKER_PK])])
                     .build(client_sk.public_key())
                     .sign_with_keys(client_sk)
                 )
-                await ws.send(json.dumps(["EVENT", json.loads(ev.as_json())]))
+                event_json = json.loads(ev.as_json())
+                print(
+                    f"DEBUG: Event pubkey={event_json['pubkey'][:16]}... kind={event_json['kind']}"
+                )
+                print(f"DEBUG: Event content (first 80 chars): {event_json['content'][:80]}...")
+                await ws.send(json.dumps(["EVENT", event_json]))
 
                 # Wait for ack
                 ack = False
@@ -103,9 +121,10 @@ async def test_amber_flow():
                         if msg.startswith('["EVENT"'):
                             d = json.loads(msg)
                             if d[2]["pubkey"] == BUNKER_PK:
+                                # Bunker encrypts TO us using our client pubkey
                                 dec = nip44_decrypt(
                                     client_sk.secret_key(),
-                                    PublicKey.parse(BUNKER_PK),
+                                    client_sk.public_key(),
                                     d[2]["content"],
                                 )
                                 print(f"  Decrypted: {dec}")
@@ -167,9 +186,10 @@ async def test_amber_flow():
                         if msg.startswith('["EVENT"'):
                             d = json.loads(msg)
                             if d[2]["pubkey"] == BUNKER_PK:
+                                # Bunker encrypts TO us using our client pubkey
                                 dec = nip44_decrypt(
                                     client_sk.secret_key(),
-                                    PublicKey.parse(BUNKER_PK),
+                                    client_sk.public_key(),
                                     d[2]["content"],
                                 )
                                 print(f"  Response: {dec}")

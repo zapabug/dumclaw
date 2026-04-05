@@ -10,7 +10,7 @@ import json
 import os
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
@@ -38,16 +38,17 @@ class SetupState:
     secret: str = ""
     client_pubkey: str = ""
     bunker_pubkey: str | None = None
-    relays: list[str] = []
+    relays: list[str] = field(default_factory=list)
     status: str = "pending"  # pending, waiting, connected, error
     error: str | None = None
 
     def __post_init__(self) -> None:
         if self.relays is None:
+            # Dedicated NIP-46 relays (from nostrconnect.org - better for ephemeral events)
             self.relays = [
+                "wss://relay.nip46.com",
                 "wss://relay.primal.net",
                 "wss://relay.snort.social",
-                "wss://nos.lol",
             ]
 
 
@@ -71,6 +72,101 @@ class SetupFlow:
         self._listeners: list[Callable[..., Any]] = []
         self._connection_task: asyncio.Task[None] | None = None
 
+    @staticmethod
+    def parse_bunker_uri(uri: str) -> dict[str, Any] | None:
+        """
+        Parse a bunker:// URI and extract components.
+
+        Args:
+            uri: The bunker URI string
+
+        Returns dict with:
+            - bunker_pubkey: Hex pubkey of bunker
+            - secret: Connection secret
+            - relays: List of relay URLs
+            - name: App name (if provided)
+        """
+        if uri.startswith("bunker://"):
+            uri = uri[9:]  # Remove bunker:// prefix
+        elif uri.startswith("nostrconnect://"):
+            uri = uri[14:]  # Remove nostrconnect:// prefix
+
+        parts = uri.split("?")
+        bunker_pubkey = parts[0]
+
+        relays = []
+        secret = ""
+        name = ""
+
+        if len(parts) > 1:
+            params = parts[1].split("&")
+            for param in params:
+                if "=" in param:
+                    key, value = param.split("=", 1)
+                    if key == "relay":
+                        relays.append(value)
+                    elif key == "secret":
+                        secret = value
+                    elif key == "name":
+                        name = value
+
+        return {
+            "bunker_pubkey": bunker_pubkey,
+            "secret": secret,
+            "relays": relays,
+            "name": name,
+        }
+
+    def setup_from_uri(self, uri: str) -> dict[str, Any]:
+        """
+        Setup connection from a pasted bunker URI.
+
+        Uses relays from the URI (user's best relays).
+
+        Args:
+            uri: The bunker:// or nostrconnect:// URI
+
+        Returns dict with bunker info
+        """
+        parsed = self.parse_bunker_uri(uri)
+        if not parsed:
+            raise ValueError("Invalid bunker URI")
+
+        if not NOSTR_SDK_AVAILABLE:
+            raise RuntimeError("nostr-sdk not installed")
+
+        # Generate fresh keys for this connection
+        self.keys = Keys.generate()
+        client_pk = self.keys.public_key().to_hex()
+        client_sk_hex = self.keys.secret_key().to_hex()
+
+        # Use relays from URI
+        relays = parsed["relays"]
+
+        self.state = SetupState(
+            secret=parsed["secret"],
+            client_pubkey=client_pk,
+            bunker_pubkey=parsed["bunker_pubkey"],
+            relays=relays,
+            status="waiting",
+        )
+
+        # Save keys for later use
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        keys_file = self.state_dir / "client_keys.json"
+        with open(keys_file, "w") as f:
+            json.dump(
+                {
+                    "client_npub": client_pk,
+                    "client_nsec": client_sk_hex,
+                    "bunker_pubkey": parsed["bunker_pubkey"],
+                    "relays": relays,
+                },
+                f,
+            )
+
+        return parsed
+
     def generate_qr_data(self, relays: list[str] | None = None) -> dict[str, Any]:
         """
         Generate data for QR code display.
@@ -87,15 +183,12 @@ class SetupFlow:
             raise RuntimeError("nostr-sdk not installed")
 
         if relays is None:
-            relays = (
-                self.state.relays
-                if self.state
-                else [
-                    "wss://relay.primal.net",
-                    "wss://relay.snort.social",
-                    "wss://nos.lol",
-                ]
-            )
+            # QR flow: ALWAYS use our best NIP-46 relays
+            relays = [
+                "wss://relay.nip46.com",
+                "wss://relay.primal.net",
+                "wss://relay.snort.social",
+            ]
 
         self.keys = Keys.generate()
         client_pk = self.keys.public_key().to_hex()
@@ -115,7 +208,7 @@ class SetupFlow:
         client_keys_file = self.state_dir / "client_keys.json"
         client_keys = {
             "client_pubkey": self.keys.public_key().to_hex(),
-            "client_secret": self.keys.secret_key().to_hex(),
+            "client_nsec": self.keys.secret_key().to_hex(),
         }
         with open(client_keys_file, "w") as f:
             json.dump(client_keys, f)
@@ -210,8 +303,8 @@ class SetupFlow:
                 sk = self.keys.secret_key()
 
                 async with websockets.connect(relay, ping_interval=None) as ws:
-                    # Subscribe for responses
-                    since_time = int(time.time())
+                    # Subscribe for responses - include events from 10s ago (ephemeral events may not persist)
+                    since_time = int(time.time()) - 10
                     sub_id = f"setup_{int(time.time())}"
                     await ws.send(
                         json.dumps(
@@ -244,9 +337,9 @@ class SetupFlow:
                         "id": req_id,
                         "method": "connect",
                         "params": [
-                            self.state.secret if self.state else "",  # Secret for auth
-                            "Dumclaw Setup",
-                            "get_public_key,sign_event,get_encryption_key,set_encryption_key",
+                            client_pk,
+                            self.state.secret if self.state else "",
+                            "get_public_key,sign_event,nip44_encrypt,nip44_decrypt",
                         ],
                     }
 
@@ -255,10 +348,9 @@ class SetupFlow:
                     )
 
                     # Build event - no p-tag since we don't know bunker's pubkey yet
-                    builder = cast(Any, EventBuilder(Kind(24133), encrypted))
-                    signed = (
-                        cast(Any, builder).build(self.keys.public_key()).sign_with_keys(self.keys)
-                    )
+                    builder = EventBuilder(Kind(24133), encrypted)
+                    built = cast(Any, builder).build(self.keys.public_key())
+                    signed = cast(Any, built).sign_with_keys(self.keys)
                     event = json.loads(signed.as_json())
 
                     await ws.send(json.dumps(["EVENT", event]))
@@ -277,10 +369,10 @@ class SetupFlow:
                             if data[0] == "EVENT" and len(data) > 2:
                                 bunker_pk = data[2]["pubkey"]
 
-                                # Try to decrypt
+                                # Try to decrypt - bunker encrypts TO us using our client pubkey
                                 try:
                                     decrypted = nip44_decrypt(
-                                        sk, PublicKey.parse(bunker_pk), data[2]["content"]
+                                        sk, self.keys.public_key(), data[2]["content"]
                                     )
                                     response = json.loads(decrypted)
                                     print(f"[QR Setup] Decrypted response: {response}", flush=True)
@@ -350,17 +442,14 @@ class SetupFlow:
                                             json.dumps(sign_request),
                                             Nip44Version.V2,
                                         )
-                                        sign_builder = cast(
-                                            Any, EventBuilder(Kind(24133), encrypted_sign)
-                                        )
-                                        sign_builder = cast(Any, sign_builder).tags(
+                                        sign_builder = EventBuilder(Kind(24133), encrypted_sign)
+                                        sign_builder_with_tags = cast(Any, sign_builder).tags(
                                             [Tag.parse(["p", bunker_pk])]
                                         )
-                                        sign_event = (
-                                            cast(Any, sign_builder)
-                                            .build(self.keys.public_key())
-                                            .sign_with_keys(self.keys)
+                                        sign_built = cast(Any, sign_builder_with_tags).build(
+                                            self.keys.public_key()
                                         )
+                                        sign_event = cast(Any, sign_built).sign_with_keys(self.keys)
                                         sign_event_json = json.loads(sign_event.as_json())
                                         await ws.send(json.dumps(["EVENT", sign_event_json]))
                                         print(
@@ -382,9 +471,10 @@ class SetupFlow:
                                                 ):
                                                     if confirm_data[2]["pubkey"] == bunker_pk:
                                                         try:
+                                                            # Bunker encrypts TO us using our client pubkey
                                                             confirm_decrypted = nip44_decrypt(
                                                                 sk,
-                                                                PublicKey.parse(bunker_pk),
+                                                                self.keys.public_key(),
                                                                 confirm_data[2]["content"],
                                                             )
                                                             confirm_response = json.loads(
@@ -459,9 +549,12 @@ class SetupFlow:
         # Create tasks
         tasks = [asyncio.create_task(try_relay(r)) for r in self.state.relays]
 
-        # Wait for first successful result
+        # IMPORTANT: Use ALL_COMPLETED not FIRST_COMPLETED!
+        # If FIRST_COMPLETED and nip17 fails fast with NIP-42 AUTH,
+        # asyncio.wait() returns immediately - code gives up before you can scan.
+        # This caused "instant skip" bug where QR scan was never attempted.
         done, pending = await asyncio.wait(
-            tasks, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
+            tasks, timeout=timeout, return_when=asyncio.ALL_COMPLETED
         )
 
         # Cancel pending tasks
@@ -519,8 +612,8 @@ class SetupFlow:
             try:
                 relay_url = relay.rstrip("/")
                 async with websockets.connect(relay_url, ping_interval=None) as ws:
-                    # Subscribe for responses
-                    since_time = int(time.time())
+                    # Subscribe for responses - include events from 10s ago (ephemeral events may not persist)
+                    since_time = int(time.time()) - 10
                     sub_id = f"pubkey_{int(time.time())}"
                     await ws.send(
                         json.dumps(
@@ -560,11 +653,10 @@ class SetupFlow:
 
                     # Build event WITH p-tag per NIP-46 spec
                     assert self.keys is not None
-                    builder = cast(Any, EventBuilder(Kind(24133), encrypted))
-                    builder = cast(Any, builder).tags([Tag.parse(["p", bunker_pk])])
-                    signed = (
-                        cast(Any, builder).build(self.keys.public_key()).sign_with_keys(self.keys)
-                    )
+                    builder = EventBuilder(Kind(24133), encrypted)
+                    builder_with_tags = cast(Any, builder).tags([Tag.parse(["p", bunker_pk])])
+                    built = cast(Any, builder_with_tags).build(self.keys.public_key())
+                    signed = cast(Any, built).sign_with_keys(self.keys)
                     event = json.loads(signed.as_json())
 
                     await ws.send(json.dumps(["EVENT", event]))
@@ -578,10 +670,10 @@ class SetupFlow:
                             data = json.loads(msg)
 
                             if data[0] == "EVENT" and len(data) > 2:
-                                # Decrypt response
+                                # Decrypt response - bunker encrypts TO us using our client pubkey
                                 try:
                                     decrypted = nip44_decrypt(
-                                        sk, PublicKey.parse(bunker_pk), data[2]["content"]
+                                        sk, self.keys.public_key(), data[2]["content"]
                                     )
                                     response = json.loads(decrypted)
                                     print(
