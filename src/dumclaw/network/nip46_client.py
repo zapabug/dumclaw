@@ -11,7 +11,6 @@ import asyncio
 import json
 import time
 import uuid
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
@@ -27,68 +26,14 @@ from nostr_sdk import (
     nip44_encrypt,
 )
 
-NIP46_KIND = 24133
-NIP46_RELAYS = ["wss://relay.nip46.com", "wss://relay.primal.net", "wss://relay.damus.io"]
+from dumclaw.nip46 import (
+    NIP46_KIND,
+    NIP46_RELAYS,
+    NIP46Response,
+    parse_uri,
+)
+
 CLIENT_KEYS_FILE = Path.home() / ".dumclaw" / "client_keys.json"
-
-
-def parse_bunker_uri(uri: str) -> dict[str, Any] | None:
-    """
-    Parse a bunker URI into components.
-
-    Supports formats:
-    - bunker://<pubkey>?relay=<url>&relay=<url>
-    - nostrconnect://<pubkey>?relay=<url>&secret=<secret>&name=<name>
-
-    Returns:
-        dict with keys: pubkey, relays, secret (optional), name (optional)
-        None if parsing fails
-    """
-    try:
-        if uri.startswith("bunker://"):
-            uri = uri[9:]  # Remove bunker://
-        elif uri.startswith("nostrconnect://"):
-            uri = uri[14:]  # Remove nostrconnect://
-        else:
-            return None
-
-        if "?" not in uri:
-            return {"pubkey": uri, "relays": [], "secret": None, "name": None}
-
-        pubkey_part, query_part = uri.split("?", 1)
-        pubkey = pubkey_part.strip("/")
-
-        params: dict[str, Any] = {"relays": []}
-        for pair in query_part.split("&"):
-            if "=" in pair:
-                key, value = pair.split("=", 1)
-                key = key.strip()
-                value = value.strip()
-
-                if key == "relay":
-                    relays_list = params.get("relays", [])
-                    if not isinstance(relays_list, list):
-                        relays_list = []
-                    relays_list.append(value)
-                    params["relays"] = relays_list
-                elif key in ("secret", "name"):
-                    params[key] = value
-
-        return {
-            "pubkey": pubkey,
-            "relays": params.get("relays", []),
-            "secret": params.get("secret"),
-            "name": params.get("name"),
-        }
-    except Exception:
-        return None
-
-
-@dataclass
-class NIP46Response:
-    id: str
-    result: str | None
-    error: str | None
 
 
 class Nip46Client:
@@ -489,7 +434,7 @@ async def connect_to_bunker(
         # Add bunker's relays from URI for reconnection
         nip46_uri = config.get("signing.nip46_uri")
         if nip46_uri:
-            parsed = parse_bunker_uri(nip46_uri)
+            parsed = parse_uri(nip46_uri)
             if parsed and parsed.get("relays"):
                 for r in parsed["relays"]:
                     all_relays.add(r.rstrip("/") if isinstance(r, str) else r)
@@ -509,7 +454,7 @@ async def connect_to_bunker(
     # Add relays from bunker URI (for Paste URI flow when no client keys)
     nip46_uri = config.get("signing.nip46_uri")
     if nip46_uri and not saved_nsec:
-        parsed = parse_bunker_uri(nip46_uri)
+        parsed = parse_uri(nip46_uri)
         if parsed and parsed.get("relays"):
             for r in parsed["relays"]:
                 all_relays.add(r.rstrip("/") if isinstance(r, str) else r)

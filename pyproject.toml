@@ -55,6 +55,7 @@ dev = [
 
 [project.scripts]
 dumclaw = "dumclaw.main:main"
+dumclaw-wizard = "dumclaw.onboarding.wizard:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/dumclaw"]

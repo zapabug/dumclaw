@@ -6,14 +6,13 @@ Modern interactive CLI setup
 from __future__ import annotations
 
 import json
-import re
 import sys
 from pathlib import Path
 
 try:
     from InquirerPy import inquirer
 
-    HAS_INQUIRER = True
+    HAS_INQUIRER = False  # Disabled - conflicts with async event loops
 except ImportError:
     HAS_INQUIRER = False
 
@@ -122,32 +121,6 @@ def print_step(step: int, total: int, title: str) -> None:
     print(f"\n{BOLD}[{step}/{total}] {title}{RESET}\n")
 
 
-def parse_uri(uri: str) -> tuple[str | None, list[str]]:
-    """Extract npub and relays from bunker/nostrconnect URI."""
-    npub = None
-    relays = []
-
-    # Extract npub - try different formats
-    # nostrconnect://<hex64>
-    match = re.search(r"nostrconnect://([a-f0-9]{64})", uri)
-    if match:
-        npub = match.group(1)
-    # bunker://<hex64>
-    match = re.match(r"bunker://([a-f0-9]{64})", uri)
-    if match:
-        npub = match.group(1)
-    # ?pubkey=<hex64>
-    match = re.search(r"[?&]pubkey=([a-f0-9]{64})", uri)
-    if match:
-        npub = match.group(1)
-
-    # Extract relays from URI - strip trailing slashes
-    relay_matches = re.findall(r"relay=(wss?://[^\s&]+)", uri)
-    relays = [r.rstrip("/").strip() for r in relay_matches]
-
-    return npub, relays
-
-
 def generate_uri_display(uri: str) -> str:
     """Display full URI without truncation."""
     lines = ["", "  URI:", "  " + "-" * 60, "  " + uri, "  " + "-" * 60]
@@ -214,7 +187,9 @@ def select_ollama_model() -> str | None:
     return selected
 
 
-def run_wizard(name: str | None = None, force: bool = False, defaults: bool = False) -> None:
+async def _run_wizard_async(
+    name: str | None = None, force: bool = False, defaults: bool = False
+) -> None:
     clear_screen()
     print_banner()
 
@@ -345,61 +320,127 @@ def run_wizard(name: str | None = None, force: bool = False, defaults: bool = Fa
                 print(f"{YELLOW}Waiting for bunker connection...{RESET}", flush=True)
                 print("(Approve the connection in your Bunker app)\n", flush=True)
 
-                try:
-                    import asyncio
+                import asyncio
 
-                    # Save original client secret BEFORE wait_for_connection overwrites it
-                    assert setup is not None, "setup should be assigned before this point"
-                    assert setup.state is not None, "setup.state should be initialized"
-                    assert setup.keys is not None, "setup.keys should be initialized"
-                    original_secret = setup.state.secret
-                    original_client_nsec = setup.keys.secret_key().to_hex()
-                    original_client_npub = setup.keys.public_key().to_hex()
+                assert setup is not None, "setup should be assigned before this point"
+                assert setup.state is not None, "setup.state should be initialized"
+                assert setup.keys is not None, "setup.keys should be initialized"
+                original_secret = setup.state.secret
+                original_client_nsec = setup.keys.secret_key().to_hex()
+                original_client_npub = setup.keys.public_key().to_hex()
 
-                    actual_bunker_pubkey = asyncio.run(setup.wait_for_connection(timeout=60))
-                    if actual_bunker_pubkey:
-                        print(f"\n{GREEN}Bunker connected!{RESET}")
-                        print("Connection established - you are responsible for this app")
+                async def attempt_connection(max_retries: int = 3) -> str | None:
+                    for attempt in range(1, max_retries + 1):
+                        if attempt > 1:
+                            print(f"\n{YELLOW}Retry {attempt}/{max_retries}...{RESET}")
+                            print("(Make sure Bunker app is open)\n")
 
-                        config.set("signing.bunker_pubkey", actual_bunker_pubkey)
-                        config.set("signing.client_nsec", original_client_nsec)
-                        config.set("signing.client_secret", original_secret)  # Original from QR
-                        if isinstance(setup.state.relays, list):
-                            config.set("signing.relays", json.dumps(setup.state.relays))
-                        else:
-                            config.set("signing.relays", setup.state.relays)
-                        # Save bunker's response secret if different
-                        if setup.state.secret and setup.state.secret != original_secret:
-                            config.set("signing.bunker_secret", setup.state.secret)
-                            print("Bunker secret saved")
-                        config.save()
+                        try:
+                            result = await setup.wait_for_connection(timeout=60)
+                            if result:
+                                return result
+                            print(f"{YELLOW}Connection timed out.{RESET}")
+                        except TimeoutError as e:
+                            print(f"{YELLOW}{e}{RESET}")
 
-                        # Also save to client_keys.json for ding_test compatibility
-                        keys_file = Path.home() / ".dumclaw" / "client_keys.json"
-                        keys_file.parent.mkdir(parents=True, exist_ok=True)
-                        keys_file.write_text(
-                            json.dumps(
-                                {
-                                    "client_nsec": original_client_nsec,
-                                    "client_npub": original_client_npub,
-                                    "client_secret": original_secret,
-                                }
+                        if attempt < max_retries:
+                            retry_options = ["Scan QR again", "Try paste flow", "Skip bunker setup"]
+                            retry_choice = select_option(
+                                "Connection failed. Choose an option:", retry_options, default=0
                             )
-                        )
-                        print("Keys saved to client_keys.json")
+                            if retry_choice == 1:
+                                return "paste_flow"
+                            elif retry_choice == 2:
+                                return None
 
-                        print("Configuration saved!")
-                        print(
-                            "Use 'set admin <npub>' to set your npub (will request Amber approval)"
-                        )
+                    return None
+
+                try:
+                    loop = asyncio.get_running_loop()
+                except RuntimeError:
+                    loop = None
+
+                if loop:
+                    actual_bunker_pubkey = await attempt_connection()
+                else:
+                    actual_bunker_pubkey = asyncio.run(attempt_connection())
+
+                if actual_bunker_pubkey == "paste_flow":
+                    print(f"\n{GREEN}Switching to paste flow...{RESET}")
+                    print("\nPaste your bunker URI (bunker://... or nostrconnect://...):")
+                    paste_uri = get_input("URI: ").strip()
+                    if paste_uri:
+                        from dumclaw.setup.flow import SetupFlow
+
+                        try:
+                            paste_setup = SetupFlow()
+                            parsed = paste_setup.setup_from_uri(paste_uri)
+                            actual_bunker_pubkey = parsed.get("bunker_pubkey")
+                            bunker_secret = parsed.get("secret")
+                            relays = parsed.get("relays", [])
+                            config.set("signing.bunker_pubkey", actual_bunker_pubkey)
+                            config.set("signing.client_nsec", original_client_nsec)
+                            config.set("signing.client_secret", original_secret)
+                            config.set("signing.relays", json.dumps(relays))
+                            if bunker_secret:
+                                config.set("signing.bunker_secret", bunker_secret)
+                            config.save()
+                            keys_file = Path.home() / ".dumclaw" / "client_keys.json"
+                            keys_file.parent.mkdir(parents=True, exist_ok=True)
+                            keys_file.write_text(
+                                json.dumps(
+                                    {
+                                        "client_nsec": original_client_nsec,
+                                        "client_npub": original_client_npub,
+                                        "bunker_pubkey": actual_bunker_pubkey,
+                                        "relays": relays,
+                                    }
+                                )
+                            )
+                            print(f"{GREEN}Bunker configured via paste flow!{RESET}")
+                            actual_bunker_pubkey = None
+                        except Exception as e:
+                            print(f"{RED}Failed to parse bunker URI: {e}{RESET}")
+                            actual_bunker_pubkey = None
                     else:
-                        print(f"\n{YELLOW}Warning: Could not verify bunker connection{RESET}")
-                except Exception as e:
-                    print(f"\n{YELLOW}Warning: Bunker connection check failed: {e}{RESET}")
-                    print("Continuing with setup anyway...")
+                        actual_bunker_pubkey = None
 
-                print(f"Temporary npub: {npub[:20]}...")
+                if actual_bunker_pubkey and actual_bunker_pubkey != "paste_flow":
+                    print(f"\n{GREEN}Bunker connected!{RESET}")
+                    print("Connection established - you are responsible for this app")
 
+                    config.set("signing.bunker_pubkey", actual_bunker_pubkey)
+                    config.set("signing.client_nsec", original_client_nsec)
+                    config.set("signing.client_secret", original_secret)
+                    if isinstance(setup.state.relays, list):
+                        config.set("signing.relays", json.dumps(setup.state.relays))
+                    else:
+                        config.set("signing.relays", setup.state.relays)
+                    if setup.state.secret and setup.state.secret != original_secret:
+                        config.set("signing.bunker_secret", setup.state.secret)
+                        print("Bunker secret saved")
+                    config.save()
+
+                    keys_file = Path.home() / ".dumclaw" / "client_keys.json"
+                    keys_file.parent.mkdir(parents=True, exist_ok=True)
+                    keys_file.write_text(
+                        json.dumps(
+                            {
+                                "client_nsec": original_client_nsec,
+                                "client_npub": original_client_npub,
+                                "client_secret": original_secret,
+                            }
+                        )
+                    )
+                    print("Keys saved to client_keys.json")
+                    print("Configuration saved!")
+                    print("Use 'set admin <npub>' to set your npub (will request Amber approval)")
+                elif actual_bunker_pubkey is None:
+                    print(f"\n{RED}Bunker connection failed.{RESET}")
+                    print("You can set up bunker later via: dumclaw bunker connect")
+                    bunker_uri = None
+                    nostr_mode = "web_only"
+                    runtime_mode = "cli"
             except Exception as e:
                 print(f"{RED}QR setup failed: {e}{RESET}")
                 print("You can set up bunker later via: dumclaw bunker connect")
@@ -553,6 +594,7 @@ Complete setup in browser at http://localhost:8080
 
 if __name__ == "__main__":
     import argparse
+    import asyncio
 
     parser = argparse.ArgumentParser(description="Dumclaw Setup Wizard")
     parser.add_argument("--name", help="Assistant name")
@@ -560,4 +602,17 @@ if __name__ == "__main__":
     parser.add_argument("--defaults", action="store_true", help="Use all default values")
     args = parser.parse_args()
 
-    run_wizard(name=args.name, force=args.force, defaults=args.defaults)
+    asyncio.run(_run_wizard_async(name=args.name, force=args.force, defaults=args.defaults))
+
+
+def main() -> None:
+    import argparse
+    import asyncio
+
+    parser = argparse.ArgumentParser(description="Dumclaw Setup Wizard")
+    parser.add_argument("--name", help="Assistant name")
+    parser.add_argument("--force", action="store_true", help="Force reinitialize")
+    parser.add_argument("--defaults", action="store_true", help="Use all default values")
+    args = parser.parse_args()
+
+    asyncio.run(_run_wizard_async(name=args.name, force=args.force, defaults=args.defaults))

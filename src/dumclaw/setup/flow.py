@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
+from dumclaw.nip46 import get_default_relays, parse_uri
+
 try:
     from nostr_sdk import (
         EventBuilder,
@@ -44,12 +46,7 @@ class SetupState:
 
     def __post_init__(self) -> None:
         if self.relays is None:
-            # Dedicated NIP-46 relays (from nostrconnect.org - better for ephemeral events)
-            self.relays = [
-                "wss://relay.nip46.com",
-                "wss://relay.primal.net",
-                "wss://relay.snort.social",
-            ]
+            self.relays = get_default_relays()
 
 
 class SetupFlow:
@@ -72,51 +69,6 @@ class SetupFlow:
         self._listeners: list[Callable[..., Any]] = []
         self._connection_task: asyncio.Task[None] | None = None
 
-    @staticmethod
-    def parse_bunker_uri(uri: str) -> dict[str, Any] | None:
-        """
-        Parse a bunker:// URI and extract components.
-
-        Args:
-            uri: The bunker URI string
-
-        Returns dict with:
-            - bunker_pubkey: Hex pubkey of bunker
-            - secret: Connection secret
-            - relays: List of relay URLs
-            - name: App name (if provided)
-        """
-        if uri.startswith("bunker://"):
-            uri = uri[9:]  # Remove bunker:// prefix
-        elif uri.startswith("nostrconnect://"):
-            uri = uri[14:]  # Remove nostrconnect:// prefix
-
-        parts = uri.split("?")
-        bunker_pubkey = parts[0]
-
-        relays = []
-        secret = ""
-        name = ""
-
-        if len(parts) > 1:
-            params = parts[1].split("&")
-            for param in params:
-                if "=" in param:
-                    key, value = param.split("=", 1)
-                    if key == "relay":
-                        relays.append(value)
-                    elif key == "secret":
-                        secret = value
-                    elif key == "name":
-                        name = value
-
-        return {
-            "bunker_pubkey": bunker_pubkey,
-            "secret": secret,
-            "relays": relays,
-            "name": name,
-        }
-
     def setup_from_uri(self, uri: str) -> dict[str, Any]:
         """
         Setup connection from a pasted bunker URI.
@@ -128,7 +80,7 @@ class SetupFlow:
 
         Returns dict with bunker info
         """
-        parsed = self.parse_bunker_uri(uri)
+        parsed = parse_uri(uri)
         if not parsed:
             raise ValueError("Invalid bunker URI")
 
@@ -140,8 +92,10 @@ class SetupFlow:
         client_pk = self.keys.public_key().to_hex()
         client_sk_hex = self.keys.secret_key().to_hex()
 
-        # Use relays from URI
+        # Use relays from URI (bunker's preferred relays), fall back to defaults if empty
         relays = parsed["relays"]
+        if not relays:
+            relays = get_default_relays()
 
         self.state = SetupState(
             secret=parsed["secret"],
@@ -183,12 +137,7 @@ class SetupFlow:
             raise RuntimeError("nostr-sdk not installed")
 
         if relays is None:
-            # QR flow: ALWAYS use our best NIP-46 relays
-            relays = [
-                "wss://relay.nip46.com",
-                "wss://relay.primal.net",
-                "wss://relay.snort.social",
-            ]
+            relays = get_default_relays()
 
         self.keys = Keys.generate()
         client_pk = self.keys.public_key().to_hex()

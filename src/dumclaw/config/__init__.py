@@ -174,9 +174,9 @@ class Config:
         if self.get("signing.mode") == "nip46":
             nip46_uri = self.get("signing.nip46_uri")
             if nip46_uri:
-                from ..network.nip46_client import parse_bunker_uri
+                from dumclaw.nip46 import parse_uri
 
-                parsed = parse_bunker_uri(nip46_uri)
+                parsed = parse_uri(nip46_uri)
                 if parsed and parsed.get("pubkey"):
                     needs_save = False
 

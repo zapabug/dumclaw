@@ -124,9 +124,9 @@ def main() -> int:
     cmd = args.subcommand
 
     if cmd == "init":
-        from dumclaw.onboarding.wizard import run_wizard
+        from dumclaw.onboarding.wizard import main as wizard_main
 
-        run_wizard(name=args.name, force=args.force)
+        wizard_main()
     elif cmd == "start":
         from dumclaw.config import Config
         from dumclaw.llm.ollama import OllamaClient
@@ -216,7 +216,8 @@ def main() -> int:
         import json
 
         from dumclaw.config import Config
-        from dumclaw.network.nip46_client import connect_to_bunker, parse_bunker_uri
+        from dumclaw.network.nip46_client import connect_to_bunker
+        from dumclaw.nip46 import parse_uri
 
         config = Config.load()
         save_file = args.save or config.get("signing.nip46_state", "nip46_state.json")
@@ -229,7 +230,7 @@ def main() -> int:
 
             async def do_connect() -> None:
                 nonlocal uri
-                parsed = parse_bunker_uri(uri)
+                parsed = parse_uri(uri)
                 if not parsed:
                     print("Invalid bunker URI")
                     return
