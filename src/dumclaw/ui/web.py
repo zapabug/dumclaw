@@ -10,54 +10,19 @@ import json
 import sqlite3
 import time
 from datetime import datetime
-from enum import Enum
 from typing import Any, cast
 
 import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from nostr_sdk import SecretKey
 
 from dumclaw.config import Config
-
-
-class TierMode(Enum):
-    DUM = "dum"
-    AGENT = "agent"
-    PRO = "pro"
-
-
-TIER_COLORS = {
-    TierMode.DUM: "#2d5a27",  # Tree green
-    TierMode.AGENT: "#cc5500",  # Red orange
-    TierMode.PRO: "#8b0000",  # Red
-}
-
-
-class RelayStatus:
-    def __init__(self, url: str):
-        self.url = url
-        self.connected = False
-        self.last_check = None
-        self.latency_ms = None
-
-
-class CronJob:
-    def __init__(self, name: str, schedule: str, skill: str):
-        self.name = name
-        self.schedule = schedule
-        self.skill = skill
-        self.enabled = True
-        self.last_run = None
-        self.next_run = None
-        self.status = "idle"
-
-
-class StartupItem:
-    def __init__(self, name: str, status: str = "pending"):
-        self.name = name
-        self.status = status  # pending, running, done, error
+from dumclaw.ui.api import relay_router, security_router, settings_router
+from dumclaw.ui.models import TIER_COLORS, CronJob, RelayStatus, StartupItem, TierMode
+from dumclaw.ui.setup_api import router as setup_router
+from dumclaw.ui.state import UIState
 
 
 class DumclawWeb:
@@ -79,14 +44,15 @@ class DumclawWeb:
         self._max_logs = 100
         self._relay_manager: Any = None
 
+        UIState.set_web(self)
+
         self._setup_routes()
         self._setup_default_relays()
         self._setup_default_cron_jobs()
         self._init_startup_sequence()
 
-        # Startup sequence - Space launch style
         self.add_startup_item("Loading config", "running")
-        Config.load()  # Just verify config loads
+        Config.load()
         self.add_startup_item("Loading config", "done")
 
         self.add_startup_item("Checking Nostr", "pending")
@@ -410,7 +376,12 @@ class DumclawWeb:
 
         self._setup_vue_static()
 
-        @self.app.get("/")
+        self.app.include_router(setup_router)
+        self.app.include_router(relay_router, prefix="/api")
+        self.app.include_router(security_router, prefix="/api")
+        self.app.include_router(settings_router, prefix="/api")
+
+        @self.app.get("/", response_model=None)
         async def root() -> FileResponse | HTMLResponse:
             return self._serve_vue_or_html()
 
@@ -441,81 +412,6 @@ class DumclawWeb:
             success = await manager.end_session()
             return {"success": success, "state": manager.get_state_value()}
 
-        @self.app.get("/api/relays")
-        async def get_relays() -> list[dict[str, Any]]:
-            return self._get_relays_json()
-
-        @self.app.post("/api/relays")
-        async def add_relay(data: dict[str, Any]) -> JSONResponse:
-            """Add a relay with connection test."""
-            from dumclaw.config import Config
-
-            url = data.get("url", "").strip()
-            if not url:
-                return JSONResponse({"success": False, "error": "No URL provided"})
-
-            if not url.startswith("wss://") and not url.startswith("ws://"):
-                url = "wss://" + url
-
-            try:
-                result = await self._test_relay_connection(url)
-                if result["success"]:
-                    config = Config.load()
-                    relays: list[str] = config.get("network.relays", [])
-                    if isinstance(relays, str):
-                        import json
-
-                        relays = json.loads(relays)
-                    if not isinstance(relays, list):
-                        relays = []
-                    if url not in relays:
-                        relays.append(url)
-                    config.set("network.relays", relays)
-                    config.save()
-                    return JSONResponse({"success": True, "relays": relays})
-                else:
-                    return JSONResponse(
-                        {"success": False, "error": result.get("error", "Connection failed")}
-                    )
-            except Exception as e:
-                return JSONResponse({"success": False, "error": str(e)})
-
-        @self.app.delete("/api/relays")
-        async def remove_relay(url: str) -> JSONResponse:
-            """Remove a relay."""
-            from dumclaw.config import Config
-
-            if not url:
-                return JSONResponse({"success": False, "error": "No URL provided"})
-
-            config = Config.load()
-            relays: list[str] = config.get("network.relays", [])
-            if isinstance(relays, str):
-                import json
-
-                relays = json.loads(relays)
-            if isinstance(relays, list) and url in relays:
-                relays.remove(url)
-                config.set("network.relays", relays)
-                config.save()
-
-            return JSONResponse({"success": True, "relays": relays})
-
-        @self.app.get("/api/cron-jobs")
-        async def get_cron_jobs() -> list[dict[str, Any]]:
-            return self._get_cron_jobs_json()
-
-        @self.app.get("/api/startup")
-        async def get_startup() -> JSONResponse:
-            return JSONResponse({"items": self.get_startup_items()})
-
-        @self.app.get("/api/logs")
-        async def get_logs() -> JSONResponse:
-            logs = self.logs[-50:]
-            errors = [log for log in logs if log.get("level") in ("ERROR", "WARN")]
-            others = [log for log in logs if log.get("level") not in ("ERROR", "WARN")]
-            return JSONResponse({"logs": errors + others})
-
         @self.app.get("/api/npubs")
         async def get_npubs() -> JSONResponse:
             """Get npub info for toggle."""
@@ -527,7 +423,7 @@ class DumclawWeb:
                     "dumclaw_npub": self._get_dumclaw_npub(),
                     "owner_npub": config.get("security.owner_npub"),
                     "allowed_npubs": config.get("security.allowed_npubs", []),
-                    "active": "dumclaw",  # or "owner"
+                    "active": "dumclaw",
                 }
             )
 
@@ -587,6 +483,21 @@ class DumclawWeb:
                 config.save()
 
             return JSONResponse({"success": True, "allowed_npubs": allowed})
+
+        @self.app.get("/api/system-stats")
+        async def get_cron_jobs() -> list[dict[str, Any]]:
+            return self._get_cron_jobs_json()
+
+        @self.app.get("/api/startup")
+        async def get_startup() -> JSONResponse:
+            return JSONResponse({"items": self.get_startup_items()})
+
+        @self.app.get("/api/logs")
+        async def get_logs() -> JSONResponse:
+            logs = self.logs[-50:]
+            errors = [log for log in logs if log.get("level") in ("ERROR", "WARN")]
+            others = [log for log in logs if log.get("level") not in ("ERROR", "WARN")]
+            return JSONResponse({"logs": errors + others})
 
         @self.app.get("/api/system-stats")
         async def get_system_stats() -> dict[str, Any]:
@@ -675,133 +586,6 @@ class DumclawWeb:
             except ValueError:
                 return {"success": False, "error": "Invalid tier"}
 
-        @self.app.get("/api/cloud/settings")
-        async def get_cloud_settings() -> JSONResponse:
-            """Get cloud settings."""
-            from dumclaw.config import Config
-
-            config = Config.load()
-            return JSONResponse(
-                {
-                    "enabled": config.get("cloud.enabled", False),
-                    "provider": config.get("cloud.provider", "routstr"),
-                    "endpoint": config.get("cloud.endpoint", ""),
-                    "api_key_set": bool(config.get("cloud.api_key")),
-                    "show_ollama_cloud": config.get("cloud.show_ollama_cloud", False),
-                }
-            )
-
-        @self.app.post("/api/cloud/settings")
-        async def save_cloud_settings(data: dict[str, Any]) -> dict[str, Any]:
-            """Save cloud settings."""
-            from dumclaw.config import Config
-
-            config = Config.load()
-
-            if "enabled" in data:
-                config.set("cloud.enabled", bool(data["enabled"]))
-            if "provider" in data:
-                config.set("cloud.provider", data["provider"])
-            if "endpoint" in data:
-                config.set("cloud.endpoint", data["endpoint"])
-            if "api_key" in data:
-                config.set("cloud.api_key", data["api_key"])
-            if "show_ollama_cloud" in data:
-                config.set("cloud.show_ollama_cloud", bool(data["show_ollama_cloud"]))
-
-            config.save()
-            return {"success": True}
-
-        @self.app.get("/api/cloud/test")
-        async def test_cloud_connection() -> dict[str, Any]:
-            """Test cloud endpoint connection."""
-            from dumclaw.config import Config
-
-            config = Config.load()
-
-            endpoint = config.get("cloud.endpoint", "")
-            api_key = config.get("cloud.api_key", "")
-
-            if not endpoint or not api_key:
-                return {"success": False, "error": "Endpoint and API key required"}
-
-            try:
-                import requests
-
-                headers = {"Authorization": f"Bearer {api_key}"}
-                # Test with a simple models list call
-                response = requests.get(
-                    f"{endpoint.rstrip('/')}/models", headers=headers, timeout=10
-                )
-                if response.status_code == 200:
-                    return {"success": True, "models": response.json().get("data", [])}
-                else:
-                    return {"success": False, "error": f"Status {response.status_code}"}
-            except Exception as e:
-                return {"success": False, "error": str(e)}
-
-        @self.app.get("/api/filters/settings")
-        async def get_filters_settings() -> JSONResponse:
-            """Get filters settings."""
-            from dumclaw.config import Config
-
-            config = Config.load()
-            return JSONResponse(
-                {
-                    "kind_1": config.get("filters.kind_1", True),
-                    "kind_4": config.get("filters.kind_4", True),
-                    "kind_1059": config.get("filters.kind_1059", True),
-                    "kinds": config.get("filters.kinds", [1, 4, 1059]),
-                }
-            )
-
-        @self.app.post("/api/filters/settings")
-        async def save_filters_settings(data: dict[str, Any]) -> dict[str, Any]:
-            """Save filters settings."""
-            from dumclaw.config import Config
-
-            config = Config.load()
-
-            if "kind_1" in data:
-                config.set("filters.kind_1", bool(data["kind_1"]))
-            if "kind_4" in data:
-                config.set("filters.kind_4", bool(data["kind_4"]))
-            if "kind_1059" in data:
-                config.set("filters.kind_1059", bool(data["kind_1059"]))
-            if "kinds" in data:
-                config.set("filters.kinds", data["kinds"])
-
-            config.save()
-            return {"success": True}
-
-        @self.app.get("/api/privacy/settings")
-        async def get_privacy_settings() -> JSONResponse:
-            """Get privacy settings."""
-            from dumclaw.config import Config
-
-            config = Config.load()
-            return JSONResponse(
-                {
-                    "shield_enabled": config.get("privacy.shield_enabled", True),
-                    "cloud_escalation": config.get("privacy.cloud_escalation", False),
-                }
-            )
-
-        @self.app.post("/api/privacy/settings")
-        async def save_privacy_settings(data: dict[str, Any]) -> dict[str, Any]:
-            """Save privacy settings."""
-            from dumclaw.config import Config
-
-            config = Config.load()
-
-            if "shield_enabled" in data:
-                config.set("privacy.shield_enabled", bool(data["shield_enabled"]))
-            if "cloud_escalation" in data:
-                config.set("privacy.cloud_escalation", bool(data["cloud_escalation"]))
-
-            config.save()
-            return {"success": True}
-
         @self.app.get("/api/skills/list")
         async def get_skills() -> JSONResponse:
             """Get list of available skills."""
@@ -841,137 +625,6 @@ class DumclawWeb:
                     await self._handle_ws_message(websocket, data)
             except WebSocketDisconnect:
                 self.websockets.remove(websocket)
-
-        @self.app.get("/api/setup/qr")
-        async def get_setup_qr() -> JSONResponse:
-            """Generate QR code data for bunker setup."""
-            from dumclaw.setup.flow import SetupFlow
-
-            setup = SetupFlow()
-            qr_data = setup.generate_qr_data()
-
-            return JSONResponse(
-                {
-                    "uri": qr_data["uri"],
-                    "client_pubkey": qr_data["client_pubkey"],
-                    "relays": qr_data["relays"],
-                }
-            )
-
-        @self.app.get("/api/setup/qr.png")
-        async def get_setup_qr_image() -> Response | JSONResponse:
-            """Get QR code as PNG image."""
-            from dumclaw.setup.flow import SetupFlow
-
-            setup = SetupFlow()
-            qr_data = setup.generate_qr_data()
-
-            try:
-                import io
-
-                import qrcode
-
-                qr = qrcode.QRCode(
-                    version=1,
-                    error_correction=qrcode.constants.ERROR_CORRECT_L,
-                    box_size=10,
-                    border=4,
-                )
-                qr.add_data(qr_data["uri"])
-                qr.make(fit=True)
-
-                img = qr.make_image(fill_color="black", back_color="white")
-
-                buf = io.BytesIO()
-                img.save(buf)
-                buf.seek(0)
-
-                return Response(content=buf.read(), media_type="image/png")
-
-            except ImportError:
-                return JSONResponse({"error": "qrcode library not installed"}, status_code=500)
-
-        @self.app.get("/api/setup/status")
-        async def get_setup_status() -> JSONResponse:
-            """Check setup connection status."""
-            from dumclaw.setup.flow import SetupFlow
-
-            setup = SetupFlow()
-            setup._load_state()
-
-            if setup.state:
-                return JSONResponse(
-                    {
-                        "status": setup.state.status,
-                        "bunker_pubkey": setup.state.bunker_pubkey,
-                        "client_pubkey": setup.state.client_pubkey,
-                    }
-                )
-            return JSONResponse({"status": "pending"})
-
-        @self.app.post("/api/setup/wait")
-        async def wait_for_bunker() -> JSONResponse:
-            """Wait for bunker connection (long-poll)."""
-            from dumclaw.setup.flow import SetupFlow
-
-            setup = SetupFlow()
-            setup._load_state()
-
-            if not setup.state or not setup.keys:
-                return JSONResponse({"success": False, "error": "No setup in progress"})
-
-            try:
-                bunker_pk = await setup.wait_for_connection(timeout=60)
-                return JSONResponse(
-                    {"success": True, "bunker_pubkey": bunker_pk, "status": "connected"}
-                )
-            except TimeoutError:
-                return JSONResponse({"success": False, "error": "Timeout"})
-            except Exception as e:
-                return JSONResponse({"success": False, "error": str(e)})
-
-        @self.app.post("/api/setup/complete")
-        async def complete_setup() -> JSONResponse:
-            """Complete the setup by initializing encryption key in bunker."""
-            import json
-
-            from dumclaw.network import connect_to_bunker
-            from dumclaw.setup.flow import SetupFlow
-
-            setup = SetupFlow()
-            setup._load_state()
-
-            if not setup.state or not setup.state.bunker_pubkey:
-                return JSONResponse({"success": False, "error": "Not connected to bunker"})
-
-            try:
-                client = await connect_to_bunker(
-                    bunker_pubkey=setup.state.bunker_pubkey,
-                    relays=setup.state.relays,
-                )
-
-                user_pubkey = client.user_pubkey if client else None
-                await client.disconnect() if client else None
-
-                if not user_pubkey:
-                    return JSONResponse({"success": False, "error": "Failed to get user pubkey"})
-
-                state_file = setup.state_dir / "nip46_connection.json"
-                with open(state_file, "w") as f:
-                    json.dump(
-                        {
-                            "bunker_pubkey": setup.state.bunker_pubkey,
-                            "user_pubkey": user_pubkey,
-                            "relays": setup.state.relays,
-                        },
-                        f,
-                    )
-
-                return JSONResponse(
-                    {"success": True, "message": "Encryption key initialized in bunker"}
-                )
-            except Exception as e:
-                return JSONResponse({"success": False, "error": str(e)})
 
         @self.app.post("/api/dm")
         async def send_dm(data: dict[str, Any]) -> JSONResponse:

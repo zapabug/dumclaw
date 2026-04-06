@@ -9,7 +9,6 @@ import type {
   SendMessageResponse,
   SendDMRequest,
   SendDMResponse,
-  SetupStatus,
   StartupItem,
   CronJob,
   MemorySearchResult,
@@ -53,12 +52,18 @@ export const models = {
 };
 
 export const setup = {
-  getStatus: () => api.get<SetupStatus>("/setup/status"),
-  getQR: () => api.get<{ data: string }>("/setup/qr"),
-  connectBunker: (url: string) =>
-    api.post<ApiResponse<void>>("/setup/bunker/connect", { url }),
-  startBunker: () => api.post<ApiResponse<void>>("/setup/bunker/start"),
-  stopBunker: () => api.post<ApiResponse<void>>("/setup/bunker/stop"),
+  getStatus: () => api.get<{ needs_setup: boolean }>("/setup/status"),
+  getQR: () => api.get<{ uri: string; client_pubkey: string; relays: string[] }>("/setup/qr"),
+  generateKeys: () => api.post<{ pubkey_hex: string; nsec: string; npub: string }>("/setup/generate-keys"),
+  complete: (data: {
+    name: string;
+    persona: string;
+    bunker_uri: string | null;
+    relays: string[];
+    ollama_url: string;
+    primary_model: string;
+    nsec: string | null;
+  }) => api.post<ApiResponse<void>>("/setup/complete", data),
 };
 
 export const tier = {

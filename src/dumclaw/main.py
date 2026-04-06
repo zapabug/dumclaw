@@ -124,9 +124,20 @@ def main() -> int:
     cmd = args.subcommand
 
     if cmd == "init":
-        from dumclaw.onboarding.wizard import main as wizard_main
+        from dumclaw.config import Config
 
-        wizard_main()
+        config = Config.load()
+        if config.is_initialized() and not args.force:
+            print("Dumclaw is already initialized. Use --force to reinitialize.")
+            return 0
+
+        print("Starting Dumclaw web setup...")
+        print("Open http://localhost:8080/setup in your browser")
+        print("Press Ctrl+C to exit")
+
+        from dumclaw.ui.web import start_web
+
+        start_web(port=8080, host="0.0.0.0")
     elif cmd == "start":
         from dumclaw.config import Config
         from dumclaw.llm.ollama import OllamaClient
