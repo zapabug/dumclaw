@@ -304,19 +304,9 @@ Requests event signing.
 
 **Fix:** Generate fresh URI with new secret
 
-### Issue: Timeout
 
-**Possible causes:**
-1. Bunker not running/connected
-2. User not approving request
-3. Relay latency
-
-**Fix:** Use dedicated NIP-46 relays, increase timeout
-
----
-
-## Key Takeaways
-
+    #Dumclaw requiremnets
+    
 1. **Option 2** - Dumclaw generates independent ephemeral keys
 2. **Save client_sk** - For persistent connections
 3. **Save bunker_pubkey** - Discovered from URI or event.pubkey
