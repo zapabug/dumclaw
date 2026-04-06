@@ -199,7 +199,7 @@ Layer 4: Identity & Values (who is this person) ✅
 - [ ] Blossom server integration (media stays local)
 - [ ] Nostr sync for memories (portable via relay)
 - [ ] Offline mode with cached models
-
+  https://github.com/sovITxyz/khatru-pyramid_ynh < nostr relay with blossom
 ---
 
 ## ✅ Actually Working
