@@ -5,9 +5,8 @@ Handles the QR code setup flow for connecting to a NIP-46 bunker.
 """
 
 import asyncio
-import base64
 import json
-import os
+import secrets
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -193,8 +192,7 @@ class SetupFlow:
         self.keys = Keys.generate()
         client_pk = self.keys.public_key().to_hex()
 
-        secret_bytes = os.urandom(32)
-        secret = base64.b64encode(secret_bytes).decode()
+        secret = secrets.token_hex(16)
 
         relay_params = "&".join([f"relay={r}" for r in relays])
         uri = f"nostrconnect://{client_pk}?{relay_params}&secret={secret}&name=Dumclaw"
@@ -377,7 +375,10 @@ class SetupFlow:
                                             )
                                             continue
 
-                                        print("[QR Setup] Received valid connect request from bunker!", flush=True)
+                                        print(
+                                            "[QR Setup] Received valid connect request from bunker!",
+                                            flush=True,
+                                        )
 
                                         # Send ACK response back to bunker
                                         ack_response = {
@@ -418,6 +419,20 @@ class SetupFlow:
                                             self.state.bunker_pubkey = bunker_pk
                                             self.state.status = "connected"
                                         self._save_state()
+                                        print("[QR Setup] Connected!", flush=True)
+                                        return bunker_pk
+
+                                    elif response.get("result"):
+                                        # Handle any truthy result (pubkey, echoed secret, etc.)
+                                        print(
+                                            f"[QR Setup] Got result: {response.get('result')}",
+                                            flush=True,
+                                        )
+                                        if self.state:
+                                            self.state.bunker_pubkey = bunker_pk
+                                            self.state.status = "connected"
+                                        self._save_state()
+                                        print("[QR Setup] Connected!", flush=True)
                                         return bunker_pk
 
                                 except Exception as e:
