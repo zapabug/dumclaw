@@ -16,7 +16,6 @@ from typing import Any, cast
 import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
-from fastapi.staticfiles import StaticFiles
 from nostr_sdk import SecretKey
 
 from dumclaw.config import Config
@@ -107,15 +106,56 @@ class DumclawWeb:
             self.log("WARN", f"Ollama not available: {e}")
             self.update_startup_item("Ollama listening", "error")
 
-    def _setup_vue_static(self) -> None:
-        """Setup static file serving for Vue build."""
+    def _setup_static_files(self) -> None:
+        """Setup static file serving for Vue SPA."""
         from pathlib import Path
 
         dist_path = Path(__file__).parent.parent.parent.parent / "frontend" / "dist"
-        if dist_path.exists() and dist_path.is_dir():
-            self.app.mount(
-                "/assets", StaticFiles(directory=str(dist_path / "assets")), name="assets"
-            )
+        if not (dist_path.exists() and dist_path.is_dir()):
+            return
+
+        @self.app.get("/vue/{path:path}", response_model=None)
+        async def serve_vue(path: str) -> Any:
+            """Serve Vue app - serves index.html for SPA routes, or static files."""
+            from pathlib import Path
+
+            dist_path = Path(__file__).parent.parent.parent.parent / "frontend" / "dist"
+
+            if path == "" or path == "/":
+                index_path = dist_path / "index.html"
+                if index_path.exists():
+                    return FileResponse(str(index_path))
+                return HTMLResponse("Not Found", status_code=404)
+
+            file_path = dist_path / path
+            if file_path.exists() and file_path.is_file():
+                return FileResponse(str(file_path))
+
+            index_path = dist_path / "index.html"
+            if index_path.exists():
+                return FileResponse(str(index_path))
+
+            return HTMLResponse("Not Found", status_code=404)
+
+        @self.app.get("/vue", response_model=None)
+        async def serve_vue_root() -> Any:
+            """Serve Vue app root."""
+            dist_path = Path(__file__).parent.parent.parent.parent / "frontend" / "dist"
+            index_path = dist_path / "index.html"
+            if index_path.exists():
+                return FileResponse(str(index_path))
+            return HTMLResponse("Not Found", status_code=404)
+
+        @self.app.get("/favicon.ico", response_model=None)
+        async def serve_favicon() -> Any:
+            """Serve favicon from Vue dist."""
+            from pathlib import Path
+
+            dist_path = Path(__file__).parent.parent.parent.parent / "frontend" / "dist"
+            favicon_path = dist_path / "favicon.svg"
+            if favicon_path.exists():
+                return FileResponse(str(favicon_path), media_type="image/svg+xml")
+            return HTMLResponse("Not Found", status_code=404)
 
     def _render_control_center(self) -> str:
         """Render embedded HTML fallback for control center."""
@@ -134,7 +174,7 @@ class DumclawWeb:
 </body>
 </html>"""
 
-    def _serve_vue_or_html(self) -> FileResponse | HTMLResponse:
+    def _serve_vue_or_html(self) -> Any:
         """Serve Vue build if available, otherwise fall back to embedded HTML."""
         from pathlib import Path
 
@@ -408,11 +448,14 @@ class DumclawWeb:
     def _setup_routes(self) -> None:
         """Setup FastAPI routes."""
 
-        self._setup_vue_static()
+        @self.app.get("/", response_model=None)
+        async def root_redirect() -> Any:
+            """Redirect root to Vue app."""
+            from fastapi.responses import RedirectResponse
 
-        @self.app.get("/")
-        async def root() -> FileResponse | HTMLResponse:
-            return self._serve_vue_or_html()
+            return RedirectResponse("/vue")
+
+        self._setup_static_files()
 
         @self.app.get("/api/status")
         async def get_status() -> dict[str, Any]:
@@ -858,8 +901,8 @@ class DumclawWeb:
                 }
             )
 
-        @self.app.get("/api/setup/qr.png")
-        async def get_setup_qr_image() -> Response | JSONResponse:
+        @self.app.get("/api/setup/qr.png", response_model=None)
+        async def get_setup_qr_image() -> Any:
             """Get QR code as PNG image."""
             from dumclaw.setup.flow import SetupFlow
 
@@ -1309,24 +1352,58 @@ Privacy shield is active.""",
             vram_total = check_nvidia_smi()
             if vram_total > 0:
                 has_gpu = True
-                # Try to get VRAM usage
-                import subprocess
 
-                result = subprocess.run(
-                    [
-                        "nvidia-smi",
-                        "--query-gpu=memory.used,memory.total",
-                        "--format=csv,noheader,nounits",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=5,
+                # Get VRAM usage using same approach as provider.py
+                vram_used_mb = 0.0
+
+                # Try pynvml first (like provider.py)
+                try:
+                    import pynvml
+
+                    pynvml.nvmlInit()
+                    handle = pynvml.nvmlDeviceGetHandleByIndex(0)
+                    info = pynvml.nvmlDeviceGetMemoryInfo(handle)
+                    vram_used_mb = info.used / (1024**2)
+                    pynvml.nvmlShutdown()
+                except Exception:
+                    pass
+
+                # Fallback to nvidia-smi if pynvml failed
+                if vram_used_mb == 0.0:
+                    import shutil
+
+                    nvidia_smi = shutil.which("nvidia-smi")
+                    if not nvidia_smi:
+                        for path in ["/usr/bin/nvidia-smi", "/usr/local/bin/nvidia-smi"]:
+                            if __import__("os").path.exists(path):
+                                nvidia_smi = path
+                                break
+
+                    if nvidia_smi:
+                        try:
+                            import subprocess
+
+                            result = subprocess.run(
+                                [
+                                    nvidia_smi,
+                                    "--query-gpu=memory.used",
+                                    "--format=csv,noheader,nounits",
+                                ],
+                                capture_output=True,
+                                text=True,
+                                timeout=5,
+                            )
+                            if result.returncode == 0:
+                                vram_used_mb = float(result.stdout.strip())
+                        except Exception:
+                            pass
+
+                # Convert to GB for consistency
+                vram_used = round(vram_used_mb / 1024, 1)
+                vram_total = check_nvidia_smi()
+                gpu_percent = (
+                    round((vram_used_mb / (vram_total * 1024)) * 100, 1) if vram_total > 0 else 0
                 )
-                if result.returncode == 0:
-                    used_str, total_str = result.stdout.strip().split(",")
-                    vram_used = float(used_str.strip()) / 1024
-                    vram_total = float(total_str.strip()) / 1024
-                    gpu_percent = round((vram_used / vram_total) * 100, 1) if vram_total > 0 else 0
         except Exception:
             pass
 

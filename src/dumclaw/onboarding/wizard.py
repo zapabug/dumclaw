@@ -534,6 +534,14 @@ Summary:
   Npub: {npub[:20] + "..." if npub else "Not set"}
 """)
 
+    print("""
+Next steps:
+  dumclaw web       - Start web interface
+  dumclaw status   - Check agent status
+
+Complete setup in browser at http://localhost:8080
+""")
+
     start_web = confirm("Start web interface now?", default=True)
 
     if start_web:
@@ -541,14 +549,6 @@ Summary:
         from dumclaw.ui.web import start_web as run_web
 
         run_web()
-    else:
-        print("""
-Next steps:
-  dumclaw web       - Start web interface
-  dumclaw status   - Check agent status
-
-Complete setup in browser at http://localhost:8080
-""")
 
 
 if __name__ == "__main__":
