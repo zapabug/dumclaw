@@ -306,6 +306,14 @@ class PostNoteSkill(BaseSkill):
             from nostr_sdk import Event
 
             evt = Event.from_json(signed or "")
+
+            if not signed:
+                return SkillResult(
+                    success=False,
+                    message="Permission denied. Could not sign event. Please try again.",
+                    error="permission_denied",
+                )
+
             await cast(Any, client).publish(evt)
             await cast(Any, client).disconnect()
 

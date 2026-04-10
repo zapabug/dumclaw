@@ -143,6 +143,8 @@ class Nip46Client:
                 params = [self.temp_pubkey.to_hex()]
                 if passphrase:
                     params.append(passphrase)
+                # Request permissions - triggers user dialog in Amber for approval
+                params.append("get_public_key,sign_event,nip44_encrypt,nip44_decrypt")
 
                 request = {"id": "c1", "method": "connect", "params": params}
                 encrypted = nip44_encrypt(
@@ -322,6 +324,10 @@ class Nip46Client:
     async def sign_event(self, event_json: str) -> str | None:
         """Request event signing from bunker."""
         response = await self._send_request("sign_event", [event_json])
+        if response.error:
+            print(f"sign_event error: {response.error}")
+            # Return None on error - caller should check and handle
+            return None
         return response.result
 
     async def send_dm(self, recipient_npub: str, message: str) -> bool:

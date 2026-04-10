@@ -180,11 +180,19 @@ class DMSkill(BaseSkill):
                     success=True,
                     message=f"DM sent successfully to {recipient}",
                 )
-            return self._queue_dm(recipient, message)
+            return SkillResult(
+                success=False,
+                message="Permission denied. Could not send DM. Please try again.",
+                error="permission_denied",
+            )
 
         except Exception as e:
             print(f"NIP-46 send error: {e}")
-            return self._queue_dm(recipient, message)
+            return SkillResult(
+                success=False,
+                message=f"Failed to send DM: {str(e)}",
+                error="send_failed",
+            )
 
     async def _send_via_bot_keys(self, recipient: str, message: str) -> SkillResult:
         """Send DM via local bot keys."""

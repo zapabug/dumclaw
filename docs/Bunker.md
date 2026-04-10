@@ -304,8 +304,231 @@ Requests event signing.
 
 **Fix:** Generate fresh URI with new secret
 
+---
 
-    #Dumclaw requiremnets
+## Permission Flow - Two Gates
+
+### Gate 1: Connect with Permissions
+
+The **third parameter** in connect is CRITICAL - it requests permissions from the bunker.
+
+```python
+# Connect request with permissions (Gate 1)
+req = {
+    "id": "conn_1",
+    "method": "connect",
+    "params": [
+        client_pk,           # Client's pubkey
+        secret,              # Secret from URI
+        "get_public_key,sign_event,nip44_encrypt,nip44_decrypt"  # PERMISSIONS
+    ]
+}
+```
+
+**Response:** `{"result": "ack"}` - This only means bunker received the request, NOT that permissions were granted!
+
+### Gate 2: Individual Actions
+
+Each action (sign_event, get_public_key, etc.) triggers its own permission check:
+
+| Action | Triggers | User Response |
+|--------|----------|---------------|
+| sign_event | Permission prompt | Approve/Deny |
+| get_public_key | Permission prompt | Approve/Deny (often auto-approved) |
+| nip44_encrypt | Permission prompt | Approve/Deny |
+| nip44_decrypt | Permission prompt | Approve/Deny |
+
+---
+
+## Session Model
+
+### What is a Session?
+
+A session is established when the **secret** from the wizard (QR or paste) is used to connect. Once connected with a valid secret, the session is **always running** until:
+1. Secret changes (user generates new one)
+2. User removes all permissions from Amber
+
+### Session Persistence
+
+```python
+# Session is stored in config
+signing.bunker_secret = "d0d29cca5a56408168a015cc2c14efc0"  # Secret from wizard
+
+# Once connected, ALL subsequent requests use this session
+# No need to "re-establish" - just connect and use
+```
+
+---
+
+## Understanding Responses
+
+### "ack" is NOT approval
+
+```
+{"result": "ack"}
+```
+This ONLY means "bunker received your request". It does NOT mean permissions were granted or user approved.
+
+### Permission Granted
+```json
+{"id": "sign_123", "result": "{\"id\":\"abc...\",\"sig\":\"def...\",...}"}
+```
+- Has `result` with signed event data
+
+### Permission Denied
+```json
+{"id": "sign_123", "result": "", "error": "user rejected"}
+```
+- Has `error` with "user rejected"
+
+### Timeout
+```json
+{"id": "sign_123", "result": null, "error": "Timeout"}
+```
+- No response after ~30 seconds
+
+---
+
+## Working Test Snippets
+
+### Test: Single sign_event with ID matching
+
+```python
+import asyncio
+import json
+import time
+import websockets
+from nostr_sdk import Keys, EventBuilder, Kind, nip44_encrypt, nip44_decrypt, Nip44Version, PublicKey, Tag
+
+NIP46_KIND = 24133
+
+async def test_sign_event(client, bunker_pubkey, secret, relays):
+    client_pk = client.public_key().to_hex()
+    client_sk = client.secret_key()
+
+    # 1. Connect with permissions (Gate 1)
+    connect_req = {
+        "id": f"conn_{int(time.time() * 1000)}",
+        "method": "connect",
+        "params": [client_pk, secret, "get_public_key,sign_event,nip44_encrypt,nip44_decrypt"],
+    }
+
+    # ... send connect, wait for ack ...
+
+    # 2. Send sign_event (Gate 2) - THIS triggers approve/deny
+    event_data = {
+        "kind": 0,
+        "content": json.dumps({"name": "Test"}),
+        "created_at": int(time.time()),
+        "tags": [],
+    }
+
+    sign_req = {
+        "id": f"sign_{int(time.time() * 1000)}",
+        "method": "sign_event",
+        "params": [json.dumps(event_data)],
+    }
+    
+    sign_request_id = sign_req["id"]  # Track this specific ID
+
+    # ... send sign_event ...
+
+    # 3. Wait for response - MUST match request ID to avoid stale messages
+    for _ in range(60):
+        msg = await ws.recv()
+        data = json.loads(msg)
+        if data[0] == "EVENT" and data[2]["pubkey"] == bunker_pubkey:
+            dec = nip44_decrypt(client_sk, PublicKey.parse(bunker_pubkey), data[2]["content"])
+            resp = json.loads(dec)
+            
+            # CRITICAL: Only accept if ID matches
+            if resp.get("id") != sign_request_id:
+                continue  # Ignore stale messages
+            
+            if resp.get("result"):
+                return "approved"  # User approved
+            if resp.get("error"):
+                return "denied"    # User denied
+
+    return "timeout"
+```
+
+### Key Points in Test Code
+
+1. **Track request ID**: Store the sign_req["id"] before sending
+2. **Match response ID**: Only accept responses where response["id"] == request_id
+3. **Ignore stale**: Responses from previous requests have different IDs
+4. **Wait for decision**: Loop up to 60 seconds for approve/deny
+
+---
+
+## Auth Modes and Skills
+
+| Mode | Description | Bunker | Skills |
+|------|-------------|--------|--------|
+| No Nostr | Not connected to Nostr | N/A | None |
+| Bot Keys | User provides their nsec | No | post_note, send_dm, reply_dm (direct) |
+| New Bot Keys | Dumclaw generates keys | No | post_note, send_dm, reply_dm (direct) |
+| Bunker (NIP-46) | Via Amber | Yes | All + Gate 2 approval |
+
+### Skills with Gate 2 (Bunker only)
+
+| Skill | Metadata | Notes |
+|-------|----------|-------|
+| post_note | Content of note | Public - user sees what will be posted |
+| send_dm | Recipient + message | Private - user sees who it's going to |
+| set_admin | Target npub | Admin change - approve/deny |
+| allow_npub | Target npub | Allow list change - approve/deny |
+
+### Skills without Gate 2
+
+| Skill | Notes |
+|-------|-------|
+| reply_dm | Default Nostr chat - no extra approval needed |
+| memory_* | Local-only, no NIP-46 involved |
+
+---
+
+## Error Handling
+
+When permission is denied, return specific errors:
+
+```python
+# Permission denied by user
+if not signed_event:
+    return SkillResult(
+        success=False,
+        message="Permission denied. Could not sign event. Please try again.",
+        error="permission_denied",
+    )
+```
+
+| Error Type | Message | Cause |
+|------------|---------|-------|
+| permission_denied | "Permission denied" | User rejected |
+| connection_failed | "Could not connect" | Bunker unreachable |
+| timeout | "Request timed out" | No response after 30s |
+
+---
+
+## Configuration Values
+
+```toml
+[signing]
+mode = "nip46"
+bunker_pubkey = "cbc901159dd38ba8bcd1fccaa0c5ab907b8b5dcb1511751ac467583de0e41d63"
+bunker_secret = "d0d29cca5a56408168a015cc2c14efc0"  # Secret from wizard
+client_nsec = "dae158fed5e298a6e4792296875636fe1a75960f3481dcdc8cfa91e30ec29a9b"
+nip46_relays = [
+    "wss://relay.nip46.com",
+    "wss://relay.primal.net",
+    "wss://relay.snort.social",
+]
+```
+
+---
+
+    #Dumclaw requirements
     
 1. **Option 2** - Dumclaw generates independent ephemeral keys
 2. **Save client_sk** - For persistent connections
@@ -314,3 +537,7 @@ Requests event signing.
 5. **QR flow** - Bunker initiates, dumclaw receives and replies
 6. **Permanent Connection** - Bunker keeps connection until deleted
 7. **Reconnection** - Load saved keys, send requests
+8. **Gate 1** - Connect with third param for permissions
+9. **Gate 2** - Individual actions trigger approve/deny prompts
+10. **Session** - Established by secret, persists until secret changes or permissions removed
+11. **ID Matching** - Always match response ID to request ID to avoid stale messages

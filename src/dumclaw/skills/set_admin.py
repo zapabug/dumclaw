@@ -103,8 +103,8 @@ class SetAdminSkill(BaseSkill):
                 if not signed_event:
                     return SkillResult(
                         success=False,
-                        message="Amber denied or timeout. If this was a prompt injection attack, you just prevented it!",
-                        error="amber_denied",
+                        message="Permission denied. Could not sign event. Please try again or check bunker connection.",
+                        error="permission_denied",
                     )
 
                 signed = json.loads(signed_event)
