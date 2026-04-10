@@ -686,7 +686,10 @@ class DumclawWeb:
                     {"role": "user", "content": message, "timestamp": datetime.now().isoformat()}
                 )
                 response = await self._process_message(message)
-                return {"success": True, "response": response}
+                response_content = (
+                    response.get("content", "") if isinstance(response, dict) else str(response)
+                )
+                return {"success": True, "response": response_content}
             return {"success": False, "error": "Empty message"}
 
         @self.app.post("/api/tier")
@@ -1051,7 +1054,10 @@ class DumclawWeb:
                 await ws.send_json({"action": "startup", "items": self.get_startup_items()})
             elif action == "message":
                 response = await self._process_message(msg.get("content", ""))
-                await ws.send_json({"action": "message", "response": response})
+                response_content = (
+                    response.get("content", "") if isinstance(response, dict) else str(response)
+                )
+                await ws.send_json({"action": "message", "response": response_content})
             elif action == "set_tier":
                 tier = msg.get("tier", "dum")
                 self.tier = TierMode(tier.lower())
