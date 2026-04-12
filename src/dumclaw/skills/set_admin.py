@@ -4,7 +4,7 @@ Dumclaw Admin Skill
 Set the admin npub for DM routing.
 """
 
-from typing import Any, cast
+from typing import Any
 
 from ..config import Config
 from .base import BaseSkill, SkillResult
@@ -69,59 +69,48 @@ class SetAdminSkill(BaseSkill):
         amber_approved = False
 
         if signing_mode == "nip46":
-            bunker_pubkey = config.get("signing.bunker_pubkey")
-            bunker_secret = config.get("signing.bunker_secret")
-            relays = config.get("signing.relays")
+            from ..network.nip46_client import create_bunker_client, get_bunker_client
 
-            if bunker_pubkey:
-                from ..network.nip46_client import connect_to_bunker
+            bunker = get_bunker_client()
+            if not bunker:
+                bunker = await create_bunker_client()
 
-                print("[SetAdmin] Connecting to bunker for Amber approval...")
-                bunker = await connect_to_bunker(bunker_pubkey, bunker_secret, relays)
-
-                if not bunker:
-                    return SkillResult(
-                        success=False,
-                        message="Could not connect to bunker. Check connection and try again.",
-                        error="bunker_unreachable",
-                    )
-
-                print("[SetAdmin] Requesting Amber signature for admin npub...")
-                import json
-                import time
-
-                event_data = {
-                    "kind": 0,
-                    "content": json.dumps({"admin": npub}),
-                    "tags": [["admin", npub]],
-                    "created_at": int(time.time()),
-                }
-
-                signed_event = await bunker.sign_event(json.dumps(event_data))
-                await cast(Any, bunker).disconnect()
-
-                if not signed_event:
-                    return SkillResult(
-                        success=False,
-                        message="Permission denied. Could not sign event. Please try again or check bunker connection.",
-                        error="permission_denied",
-                    )
-
-                signed = json.loads(signed_event)
-                tags = signed.get("tags", [])
-                for tag in tags:
-                    if tag[0] == "admin" and len(tag) > 1:
-                        npub = tag[1]
-                        amber_approved = True
-                        break
-
-                print(f"[SetAdmin] Amber approved! Setting admin: {npub[:20]}...")
-            else:
+            if not bunker:
                 return SkillResult(
                     success=False,
-                    message="NIP-46 mode but no bunker configured.",
-                    error="no_bunker",
+                    message="Could not connect to bunker. Check connection and try again.",
+                    error="bunker_unreachable",
                 )
+
+            print("[SetAdmin] Requesting Amber signature for admin npub...")
+            import json
+            import time
+
+            event_data = {
+                "kind": 0,
+                "content": json.dumps({"admin": npub}),
+                "tags": [["admin", npub]],
+                "created_at": int(time.time()),
+            }
+
+            signed_event = await bunker.sign_event(json.dumps(event_data))
+
+            if not signed_event:
+                return SkillResult(
+                    success=False,
+                    message="Permission denied. Could not sign event. Please try again or check bunker connection.",
+                    error="permission_denied",
+                )
+
+            signed = json.loads(signed_event)
+            tags = signed.get("tags", [])
+            for tag in tags:
+                if tag[0] == "admin" and len(tag) > 1:
+                    npub = tag[1]
+                    amber_approved = True
+                    break
+
+            print(f"[SetAdmin] Amber approved! Setting admin: {npub[:20]}...")
         else:
             amber_approved = True
 

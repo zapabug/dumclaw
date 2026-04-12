@@ -64,13 +64,56 @@ class AddAllowedNpubSkill(BaseSkill):
             )
 
         config = Config.load()
-        admin_npub = config.get("security.admin_npub")
+        signing_mode = config.get("signing.mode", "bot_keys")
+        amber_approved = False
 
-        if not admin_npub:
+        if signing_mode == "nip46":
+            from ..network.nip46_client import create_bunker_client, get_bunker_client
+
+            bunker = get_bunker_client()
+            if not bunker:
+                bunker = await create_bunker_client()
+
+            if not bunker:
+                return SkillResult(
+                    success=False,
+                    message="Could not connect to bunker.",
+                    error="bunker_unreachable",
+                )
+
+            import json
+            import time
+
+            event_data = {
+                "kind": 0,
+                "content": json.dumps({"action": "add_allowed_npub", "npub": npub}),
+                "tags": [["allowed", npub]],
+                "created_at": int(time.time()),
+            }
+
+            signed_event = await bunker.sign_event(json.dumps(event_data))
+
+            if not signed_event:
+                return SkillResult(
+                    success=False,
+                    message="Permission denied. Could not sign event.",
+                    error="permission_denied",
+                )
+
+            signed = json.loads(signed_event)
+            tags = signed.get("tags", [])
+            for tag in tags:
+                if tag[0] == "allowed" and len(tag) > 1:
+                    amber_approved = True
+                    break
+        else:
+            amber_approved = True
+
+        if not amber_approved:
             return SkillResult(
                 success=False,
-                message="No admin set. Cannot verify permissions.",
-                error="no_admin",
+                message="Bunker permission denied.",
+                error="permission_denied",
             )
 
         current_allowed = config.get("security.allowed_npubs", [])
@@ -83,7 +126,8 @@ class AddAllowedNpubSkill(BaseSkill):
                 message="npub is already in allowed list.",
             )
 
-        if npub == admin_npub:
+        admin_npub = config.get("security.admin_npub")
+        if admin_npub and npub == admin_npub:
             return SkillResult(
                 success=True,
                 message="This npub is already the admin.",
@@ -132,13 +176,56 @@ class RemoveAllowedNpubSkill(BaseSkill):
             )
 
         config = Config.load()
-        admin_npub = config.get("security.admin_npub")
+        signing_mode = config.get("signing.mode", "bot_keys")
+        amber_approved = False
 
-        if not admin_npub:
+        if signing_mode == "nip46":
+            from ..network.nip46_client import create_bunker_client, get_bunker_client
+
+            bunker = get_bunker_client()
+            if not bunker:
+                bunker = await create_bunker_client()
+
+            if not bunker:
+                return SkillResult(
+                    success=False,
+                    message="Could not connect to bunker.",
+                    error="bunker_unreachable",
+                )
+
+            import json
+            import time
+
+            event_data = {
+                "kind": 0,
+                "content": json.dumps({"action": "remove_allowed_npub", "npub": npub}),
+                "tags": [["remove_allowed", npub]],
+                "created_at": int(time.time()),
+            }
+
+            signed_event = await bunker.sign_event(json.dumps(event_data))
+
+            if not signed_event:
+                return SkillResult(
+                    success=False,
+                    message="Permission denied. Could not sign event.",
+                    error="permission_denied",
+                )
+
+            signed = json.loads(signed_event)
+            tags = signed.get("tags", [])
+            for tag in tags:
+                if tag[0] == "remove_allowed" and len(tag) > 1:
+                    amber_approved = True
+                    break
+        else:
+            amber_approved = True
+
+        if not amber_approved:
             return SkillResult(
                 success=False,
-                message="No admin set. Cannot verify permissions.",
-                error="no_admin",
+                message="Bunker permission denied.",
+                error="permission_denied",
             )
 
         current_allowed = config.get("security.allowed_npubs", [])

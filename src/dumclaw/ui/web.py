@@ -589,14 +589,10 @@ class DumclawWeb:
 
         @self.app.post("/api/security/add-npub")
         async def add_npub(data: dict[str, Any]) -> JSONResponse:
-            """Add an npub to allowed list (requires bunker permission in nip46 mode)."""
+            """Add an npub to allowed list."""
             npub = data.get("npub", "").strip()
             if not npub:
                 return JSONResponse({"success": False, "error": "No npub provided"})
-
-            approved, message = await self._request_bunker_permission("add_npub", npub)
-            if not approved:
-                return JSONResponse({"success": False, "error": f"Bunker denied: {message}"})
 
             from dumclaw.config import Config
 
@@ -612,12 +608,8 @@ class DumclawWeb:
 
         @self.app.post("/api/security/remove-npub")
         async def remove_npub(data: dict[str, Any]) -> JSONResponse:
-            """Remove an npub from allowed list (requires bunker permission in nip46 mode)."""
+            """Remove an npub from allowed list."""
             npub = data.get("npub", "").strip()
-
-            approved, message = await self._request_bunker_permission("remove_npub", npub)
-            if not approved:
-                return JSONResponse({"success": False, "error": f"Bunker denied: {message}"})
 
             from dumclaw.config import Config
 
@@ -1081,45 +1073,6 @@ class DumclawWeb:
                 await ws.send_json(manager.get_websocket_update())
         except json.JSONDecodeError:
             pass
-
-    async def _request_bunker_permission(self, action: str, data: str) -> tuple[bool, str]:
-        """
-        Request permission from bunker for a security-sensitive action.
-
-        Args:
-            action: Name of the action (e.g., 'add_npub', 'remove_npub')
-            data: Data involved in the action
-
-        Returns:
-            Tuple of (approved, message)
-        """
-        from dumclaw.config import Config
-
-        config = Config.load()
-        if config.get("signing.mode") != "nip46":
-            return True, "bot_keys mode"
-
-        bunker_pubkey = config.get("signing.bunker_pubkey")
-        if not bunker_pubkey:
-            return False, "No bunker configured"
-
-        try:
-            from dumclaw.network.nip46_client import connect_to_bunker
-
-            relays = config.get("signing.relays")
-            bunker = await connect_to_bunker(
-                bunker_pubkey,
-                config.get("signing.bunker_secret"),
-                relays,
-            )
-            if not bunker:
-                return False, "Could not connect to bunker"
-
-            approved, message = await bunker.request_permission(action, data)
-            await bunker.disconnect()
-            return approved, message
-        except Exception as e:
-            return False, f"Bunker error: {e}"
 
     async def _process_message(self, message: str) -> dict[str, Any]:
         """Process a user message through the agent or direct Ollama."""

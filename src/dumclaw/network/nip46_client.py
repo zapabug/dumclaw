@@ -123,7 +123,7 @@ class Nip46Client:
             """Try to connect via a single relay. Returns ws on success, None on failure."""
             try:
                 relay_url = relay.rstrip("/")
-                ws = await websockets.connect(relay_url, ping_interval=None, open_timeout=5)
+                ws = await websockets.connect(relay_url, ping_interval=None, open_timeout=30)
 
                 await ws.send(
                     json.dumps(
@@ -159,7 +159,7 @@ class Nip46Client:
                 ev = cast(Any, ev).sign_with_keys(self.local_keys)
                 await ws.send(json.dumps(["EVENT", json.loads(ev.as_json())]))
 
-                for _ in range(8):
+                for _ in range(10):
                     msg = await asyncio.wait_for(ws.recv(), timeout=2)
                     data = json.loads(msg)
 
@@ -538,19 +538,59 @@ async def connect_to_bunker(
         await cast(Any, client).disconnect()
         return None
 
-    # Get user's actual public key
-    user_pubkey = await client.get_public_key()
-    if not user_pubkey:
-        print("Failed to get user public key from bunker")
-        await cast(Any, client).disconnect()
-        return None
-
-    print(f"Connected to bunker. User pubkey: {user_pubkey[:16]}...")
-
-    # Save user_pubkey to config for persistence (critical for session restoration)
-    config.set("signing.user_pubkey", user_pubkey)
-    # Also save as agent.npub so UI shows Dumclaw's correct identity
-    config.set("agent.npub", user_pubkey)
-    config.save()
+    # Get user's actual public key (optional - session is established without it)
+    try:
+        user_pubkey = await client.get_public_key()
+        if user_pubkey:
+            print(f"Connected to bunker. User pubkey: {user_pubkey[:16]}...")
+            # Save user_pubkey to config for persistence (critical for session restoration)
+            config.set("signing.user_pubkey", user_pubkey)
+            # Also save as agent.npub so UI shows Dumclaw's correct identity
+            config.set("agent.npub", user_pubkey)
+            config.save()
+    except Exception as e:
+        print(f"Could not get user pubkey: {e} - continuing anyway")
+        user_pubkey = None
 
     return client
+
+
+_bunker_client: Nip46Client | None = None
+
+
+def get_bunker_client() -> Nip46Client | None:
+    """Get cached bunker client if connected."""
+    global _bunker_client
+    if _bunker_client and _bunker_client._connected:
+        return _bunker_client
+    return None
+
+
+async def create_bunker_client() -> Nip46Client | None:
+    """Create/reconnect using saved config values."""
+    global _bunker_client
+
+    if _bunker_client and _bunker_client._connected:
+        return _bunker_client
+
+    from ..config import Config
+
+    config = Config.load()
+
+    bunker_pubkey = config.get("signing.bunker_pubkey")
+    bunker_secret = config.get("signing.bunker_secret")
+    relays = config.get("signing.relays")
+
+    if not bunker_pubkey:
+        return None
+
+    _bunker_client = await connect_to_bunker(bunker_pubkey, bunker_secret, relays)
+    return _bunker_client
+
+
+async def close_bunker_client() -> None:
+    """Close connection on app shutdown."""
+    global _bunker_client
+    if _bunker_client:
+        await _bunker_client.disconnect()
+        _bunker_client = None

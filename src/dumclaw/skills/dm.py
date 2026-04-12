@@ -145,54 +145,27 @@ class DMSkill(BaseSkill):
 
     async def _send_via_nip46(self, recipient: str, message: str) -> SkillResult:
         """Send DM via NIP-46 bunker."""
-        from ..network.nip46_client import connect_to_bunker
+        from ..network.nip46_client import create_bunker_client, get_bunker_client
 
-        config = Config.load()
-        bunker_pubkey = config.get("signing.bunker_pubkey")
-        secret = config.get("signing.bunker_secret")
-        relays = config.get("network.relays", [])
+        client = get_bunker_client()
+        if not client:
+            client = await create_bunker_client()
 
-        if isinstance(relays, str):
-            relays = [relays]
+        if not client:
+            return self._queue_dm(recipient, message)
 
-        if not bunker_pubkey:
+        success = await client.send_dm(recipient, message)
+
+        if success:
             return SkillResult(
-                success=False,
-                message="No bunker configured. Use bot_keys mode instead.",
-                error="no_bunker",
+                success=True,
+                message=f"DM sent successfully to {recipient}",
             )
-
-        try:
-            client = await connect_to_bunker(
-                bunker_pubkey=bunker_pubkey,
-                passphrase=secret,
-                relays=relays,
-            )
-
-            if not client:
-                return self._queue_dm(recipient, message)
-
-            success = await client.send_dm(recipient, message)
-            await cast(Any, client).disconnect()
-
-            if success:
-                return SkillResult(
-                    success=True,
-                    message=f"DM sent successfully to {recipient}",
-                )
-            return SkillResult(
-                success=False,
-                message="Permission denied. Could not send DM. Please try again.",
-                error="permission_denied",
-            )
-
-        except Exception as e:
-            print(f"NIP-46 send error: {e}")
-            return SkillResult(
-                success=False,
-                message=f"Failed to send DM: {str(e)}",
-                error="send_failed",
-            )
+        return SkillResult(
+            success=False,
+            message="Permission denied. Could not send DM. Please try again.",
+            error="permission_denied",
+        )
 
     async def _send_via_bot_keys(self, recipient: str, message: str) -> SkillResult:
         """Send DM via local bot keys."""

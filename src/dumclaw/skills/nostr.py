@@ -81,58 +81,33 @@ class ReplyToDMSkill(BaseSkill):
             return await self._send_via_bot_keys(reply_to_event_id, message)
 
     async def _send_via_nip46(self, reply_to_event_id: str, message: str) -> SkillResult:
-        from ..network.nip46_client import connect_to_bunker
+        from ..network.nip46_client import create_bunker_client, get_bunker_client
 
-        bunker_pubkey = Config.load().get("signing.bunker_pubkey")
-        secret = Config.load().get("signing.bunker_secret")
-        relays = Config.load().get("network.relays", [])
+        client = get_bunker_client()
+        if not client:
+            client = await create_bunker_client()
 
-        if isinstance(relays, str):
-            relays = [relays]
-
-        if not bunker_pubkey:
+        if not client:
             return SkillResult(
                 success=False,
-                message="No bunker configured.",
-                error="no_bunker",
+                message="Could not connect to bunker.",
+                error="connection_failed",
             )
 
-        try:
-            client = await connect_to_bunker(
-                bunker_pubkey=bunker_pubkey,
-                passphrase=secret,
-                relays=relays,
-            )
+        success = await client.send_dm(recipient_npub="", message=message)
 
-            if not client:
-                return SkillResult(
-                    success=False,
-                    message="Could not connect to bunker.",
-                    error="connection_failed",
-                )
-
-            success = await client.send_dm(recipient_npub="", message=message)
-            await cast(Any, client).disconnect()
-
-            if success:
-                return SkillResult(
-                    success=True,
-                    message="Reply sent! Done!",
-                    data={"confirmed": True},
-                )
-
+        if success:
             return SkillResult(
-                success=False,
-                message="Failed to send reply.",
-                error="send_failed",
+                success=True,
+                message="Reply sent! Done!",
+                data={"confirmed": True},
             )
 
-        except Exception as e:
-            return SkillResult(
-                success=False,
-                message=f"Error sending reply: {str(e)}",
-                error=str(e),
-            )
+        return SkillResult(
+            success=False,
+            message="Failed to send reply.",
+            error="send_failed",
+        )
 
     async def _send_via_bot_keys(self, reply_to_event_id: str, message: str) -> SkillResult:
         from nostr_sdk import Client, Event, Keys, Kind, PublicKey, nip04_encrypt
@@ -263,28 +238,12 @@ class PostNoteSkill(BaseSkill):
             return await self._send_via_bot_keys(content, reply_to)
 
     async def _send_via_nip46(self, content: str, reply_to: str) -> SkillResult:
-        from ..network.nip46_client import connect_to_bunker
-
-        bunker_pubkey = Config.load().get("signing.bunker_pubkey")
-        secret = Config.load().get("signing.bunker_secret")
-        relays = Config.load().get("network.relays", [])
-
-        if isinstance(relays, str):
-            relays = [relays]
-
-        if not bunker_pubkey:
-            return SkillResult(
-                success=False,
-                message="No bunker configured.",
-                error="no_bunker",
-            )
+        from ..network.nip46_client import create_bunker_client, get_bunker_client
 
         try:
-            client = await connect_to_bunker(
-                bunker_pubkey=bunker_pubkey,
-                passphrase=secret,
-                relays=relays,
-            )
+            client = get_bunker_client()
+            if not client:
+                client = await create_bunker_client()
 
             if not client:
                 return SkillResult(
@@ -315,7 +274,6 @@ class PostNoteSkill(BaseSkill):
                 )
 
             await cast(Any, client).publish(evt)
-            await cast(Any, client).disconnect()
 
             return SkillResult(
                 success=True,
